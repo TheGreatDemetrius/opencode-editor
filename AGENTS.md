@@ -5,14 +5,6 @@
 `opencode-editor` is a public plugin for OpenCode Desktop: a CodeMirror 6 editor for quick edits to
 workspace files while working with an agent.
 
-The full specification, including acceptance criteria, is in [docs/SPEC.md](docs/SPEC.md).
-Read it before changing behavior. The order of work and its status are in [docs/PLAN.md](docs/PLAN.md); keep it up to date.
-
-- Write the plugin from scratch; treat `opencode-editor-plugin` only as a reference, not as code to copy.
-- UI components are Solid. The GUI API (`@opencode/plugin/gui`) is experimental; target server version is 2.5.x.
-- The plugin builds into a single file with no lazy loading.
-- UI text is English only, and all strings live in one catalog.
-
 ## Related repositories
 
 | Repository | Local path | Used for |
