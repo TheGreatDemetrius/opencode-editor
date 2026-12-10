@@ -80,6 +80,19 @@ describe("editing", () => {
     expect(run(loaded("a"), type("ab"), type("a"))).toEqual({ status: "modified", disk: disk("a"), draft: "a" })
   })
 
+  test("an undo that does not reach the saved text keeps the edits", () => {
+    const state = run(loaded("a"), type("ab"), undo("abc"))
+    expect(state).toEqual({ status: "modified", disk: disk("a"), draft: "abc" })
+    expect(run(loaded("a"), undo("b"))).toEqual({ status: "modified", disk: disk("a"), draft: "b" })
+
+    const diverged = run(loaded("a"), type("b"), { type: "diskChanged", file: file("c") })
+    expect(transition(diverged, undo("x"))).toMatchObject({ status: "diverged", draft: "x" })
+
+    const missing = run(loaded("a"), type("b"), { type: "diskChanged", file: null })
+    expect(transition(missing, undo("x"))).toMatchObject({ status: "missing", draft: "x" })
+    expect(transition(missing, undo("a"))).toEqual({ status: "missing", base: disk("a"), draft: null })
+  })
+
   test("discard takes the disk", () => {
     expect(run(loaded("a"), type("b"), { type: "discard" })).toEqual(loaded("a"))
   })
@@ -109,6 +122,17 @@ describe("changes on disk", () => {
 
     const clean = run(loaded("a\nb\nc\n", false, "\r\n"), { type: "diskChanged", file: switched })
     expect(clean).toEqual({ status: "clean", disk: { text: "a\nb\nc\n", bom: false, eol: "\r\n", hash: "other" } })
+  })
+
+  test("a read-only file seen again unchanged keeps the state", () => {
+    const binary = run({ status: "loading" }, { type: "loaded", file: { kind: "binary" } })
+    expect(transition(binary, { type: "diskChanged", file: { kind: "binary" } })).toBe(binary)
+
+    const utf16: DecodedFile = { kind: "readonly", text: "a", reason: "utf-16" }
+    const readonly = run({ status: "loading" }, { type: "loaded", file: utf16 })
+    expect(transition(readonly, { type: "diskChanged", file: { ...utf16 } })).toBe(readonly)
+    expect(transition(readonly, { type: "diskChanged", file: { ...utf16, text: "b" } })).not.toBe(readonly)
+    expect(transition(readonly, { type: "diskChanged", file: file("a") })).toEqual(loaded("a"))
   })
 
   test("the same change seen twice keeps the state", () => {
@@ -220,6 +244,22 @@ describe("saving", () => {
 
   test("edits undone back to the written text while writing leave no draft", () => {
     expect(run(modified, save, type("bc"), undo("b"), { type: "saved" })).toEqual(loaded("b", true, "\r\n"))
+  })
+
+  test("a failed save after undoing every edit leaves the document clean", () => {
+    const state = run(modified, save, undo("a"), { type: "saveFailed", message: "x" })
+    expect(state).toEqual(loaded("a", true, "\r\n"))
+  })
+
+  test("a failed save after undoing in a conflict takes the new disk", () => {
+    const state = run(
+      modified,
+      { type: "diskChanged", file: file("c") },
+      save,
+      undo("a"),
+      { type: "saveFailed", message: "x" },
+    )
+    expect(state).toEqual(loaded("c"))
   })
 
   test("revert waits for the write", () => {

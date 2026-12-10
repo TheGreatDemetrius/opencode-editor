@@ -35,11 +35,11 @@ export type DocumentState =
    */
   | { status: "missing"; base: DiskFile | null; draft: string | null; error?: string }
   /**
-   * Being written. `previous` is the state the save started from, kept up to date with edits; `edited` tells
-   * whether the text changed meanwhile; `changed` is the last change seen on disk meanwhile, which applies only if
-   * the save fails.
+   * Being written. `previous` is the state the save started from, kept up to date with edits; `changed` is the
+   * last change seen on disk meanwhile, which applies only if the save fails. Whether the text changed meanwhile is
+   * told by comparing it with what is written, not by a flag.
    */
-  | { status: "saving"; previous: Edited; writing: DiskFile; edited: boolean; changed?: DecodedFile | null }
+  | { status: "saving"; previous: Edited; writing: DiskFile; changed?: DecodedFile | null }
 
 export type DocumentStatus = DocumentState["status"]
 
@@ -97,37 +97,33 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
       return diskChanged(state, event.file)
 
     case "discard":
-      switch (state.status) {
-        case "modified":
-          return { status: "clean", disk: state.disk }
-        case "diverged":
-          return fromFile(state.disk)
-        case "missing":
-          return state.draft === null ? state : { status: "missing", base: state.base, draft: null }
-        default:
-          return state
-      }
+      return state.status === "modified" || state.status === "diverged" || state.status === "missing"
+        ? withoutDraft(state)
+        : state
 
     case "save": {
       if (!isEdited(state)) return state
       const { error: _, ...previous } = state
       const { bom, eol } = formatOf(state, event.eol)
       const hash = fingerprint(encodeFile(state.draft, bom, eol))
-      return { status: "saving", previous, writing: { text: state.draft, bom, eol, hash }, edited: false }
+      return { status: "saving", previous, writing: { text: state.draft, bom, eol, hash } }
     }
 
     case "saved": {
       if (state.status !== "saving") return state
-      // Edits made while writing stay as a draft over the written file, unless they were undone back to it.
+      // Edits made while writing stay as a draft over the written file, unless they came back to its text.
       const { draft } = state.previous
-      return state.edited && draft !== state.writing.text
-        ? { status: "modified", disk: state.writing, draft }
-        : { status: "clean", disk: state.writing }
+      return draft === state.writing.text
+        ? { status: "clean", disk: state.writing }
+        : { status: "modified", disk: state.writing, draft }
     }
 
     case "saveFailed": {
       if (state.status !== "saving") return state
-      const failed: DocumentState = { ...state.previous, error: event.message }
+      const { previous } = state
+      // Edits undone back to the saved text while writing leave nothing to save, so nothing failed.
+      const failed: DocumentState =
+        previous.draft === savedText(previous) ? withoutDraft(previous) : { ...previous, error: event.message }
       return state.changed === undefined ? failed : diskChanged(failed, state.changed)
     }
   }
@@ -174,26 +170,47 @@ function fromFile(file: DecodedFile): DocumentState {
   }
 }
 
+/**
+ * Applies an editor change. `undone` is trusted only when the text is the saved text indeed: an editor that lost
+ * track of its saved version must not drop edits that then have no draft.
+ */
 function edit(state: DocumentState, text: string, undone: boolean): DocumentState {
   switch (state.status) {
     case "clean":
-      return undone ? state : { status: "modified", disk: state.disk, draft: text }
+      return undone && text === state.disk.text ? state : { status: "modified", disk: state.disk, draft: text }
     case "modified":
-      if (undone) return { status: "clean", disk: state.disk }
-      return text === state.draft ? state : { ...state, draft: text }
     case "diverged":
-      // Back at the saved version with nothing to keep: follow the disk, as a clean document does.
-      if (undone) return fromFile(state.disk)
+      if (undone && text === savedText(state)) return withoutDraft(state)
       return text === state.draft ? state : { ...state, draft: text }
     case "missing":
       // Without a draft and without a last text there is nothing to edit.
       if (state.draft === null && state.base === null) return state
-      if (undone) return state.draft === null ? state : { status: "missing", base: state.base, draft: null }
+      if (undone && text === savedText(state)) return state.draft === null ? state : withoutDraft(state)
       return text === state.draft ? state : { ...state, draft: text }
     case "saving":
-      return { ...state, previous: { ...state.previous, draft: text }, edited: true }
+      return text === state.previous.draft ? state : { ...state, previous: { ...state.previous, draft: text } }
     default:
       return state
+  }
+}
+
+/** The text the editor holds as saved: the file editing started from, if known. */
+function savedText(state: Extract<DocumentState, { status: "modified" | "diverged" | "missing" }>): string | null {
+  return state.status === "modified" ? state.disk.text : (state.base?.text ?? null)
+}
+
+/**
+ * The state once the draft is dropped (undone, or **Revert** in the conflict dialog): the disk as last seen. A
+ * diverged document takes the new disk, as a clean document follows it.
+ */
+function withoutDraft(state: Extract<DocumentState, { status: "modified" | "diverged" | "missing" }>): DocumentState {
+  switch (state.status) {
+    case "modified":
+      return { status: "clean", disk: state.disk }
+    case "diverged":
+      return fromFile(state.disk)
+    case "missing":
+      return state.draft === null ? state : { status: "missing", base: state.base, draft: null }
   }
 }
 
@@ -202,8 +219,14 @@ function diskChanged(state: DocumentState, file: DecodedFile | null): DocumentSt
     case "clean":
       if (!file) return { status: "missing", base: state.disk, draft: null }
       return sameFile(file, state.disk) ? state : fromFile(file)
-    case "readonly":
-      return file ? fromFile(file) : { status: "missing", base: null, draft: null }
+    case "readonly": {
+      if (!file) return { status: "missing", base: null, draft: null }
+      const same =
+        file.kind === "binary"
+          ? state.reason === "binary"
+          : file.kind === "readonly" && file.reason === state.reason && file.text === state.text
+      return same ? state : fromFile(file)
+    }
     case "modified":
       return rebase(state, state.disk, file, state.draft)
     case "diverged":

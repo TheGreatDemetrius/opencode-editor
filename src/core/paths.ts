@@ -9,16 +9,19 @@ const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]
 
 /**
  * The path relative to the workspace, with `/` separators, or undefined when the path is outside the workspace or
- * is not a plain file path. Accepts an absolute path, which must lie under `root`, or a relative one.
+ * is not a plain file path, or when `root` is not absolute. Accepts an absolute path, which must lie under `root`,
+ * or a relative one.
  * Backslashes count as separators on every system.
  */
 export function workspacePath(root: string, path: string): string | undefined {
   if (path.includes("\0") || root.includes("\0")) return undefined
 
+  // Without an absolute root there is no workspace to confine to, nor a key for the file (`fileKey`).
   const base = absoluteSegments(root, anyName)
+  if (!base) return undefined
+
   let relative = path
   if (isAbsolute(path)) {
-    if (!base) return undefined
     const same = base.windows ? (x: string, y: string) => x.toLowerCase() === y.toLowerCase() : (x: string, y: string) => x === y
     // The root's own folders may have any name; names below it must be plain, checked before `..` is resolved.
     const plainBelowRoot: NameCheck = (segment, depth) =>
@@ -30,7 +33,7 @@ export function workspacePath(root: string, path: string): string | undefined {
     const full = [target.prefix, ...target.segments]
     if (full.length <= head.length || !head.every((segment, i) => same(segment, full[i]!))) return undefined
     relative = full.slice(head.length).join("/")
-  } else if (base?.windows !== false && /^[a-z]:/i.test(path)) {
+  } else if (base.windows && /^[a-z]:/i.test(path)) {
     // Relative to the current folder of a drive: `C:file`. Under a POSIX root it is an ordinary name.
     return undefined
   }

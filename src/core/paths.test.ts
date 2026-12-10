@@ -71,6 +71,11 @@ describe("workspacePath", () => {
     expect(workspacePath(windows, "console.ts")).toBe("console.ts")
   })
 
+  test("rejects every path without an absolute root", () => {
+    expect(workspacePath("project", "a.ts")).toBeUndefined()
+    expect(workspacePath("", "a.ts")).toBeUndefined()
+  })
+
   test("rejects NUL characters", () => {
     expect(workspacePath(posix, "a\0.txt")).toBeUndefined()
   })
