@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { fileKey, workspacePath } from "./paths"
+import { defaultLineEnding, fileKey, workspacePath } from "./paths"
+
+describe("defaultLineEnding", () => {
+  test("is CRLF under a Windows workspace and LF elsewhere", () => {
+    expect(defaultLineEnding("C:\\project")).toBe("\r\n")
+    expect(defaultLineEnding("\\\\server\\share\\project")).toBe("\r\n")
+    expect(defaultLineEnding("/home/me/project")).toBe("\n")
+    expect(defaultLineEnding("C:\\work\\aux")).toBe("\r\n")
+  })
+})
 
 describe("workspacePath", () => {
   const windows = "C:\\Users\\me\\project"
@@ -64,6 +73,25 @@ describe("workspacePath", () => {
 
   test("rejects NUL characters", () => {
     expect(workspacePath(posix, "a\0.txt")).toBeUndefined()
+  })
+
+  test("accepts a root whose own folders have names refused below it", () => {
+    const root = "C:\\work\\aux\\v1."
+    expect(workspacePath(root, "a.ts")).toBe("a.ts")
+    expect(workspacePath(root, "C:\\work\\AUX\\v1.\\src\\a.ts")).toBe("src/a.ts")
+    expect(workspacePath("/home/me/con", "/home/me/con/a.ts")).toBe("a.ts")
+  })
+
+  test("still refuses such names below the root, even where the root has them", () => {
+    expect(workspacePath("C:\\work\\aux", "C:\\work\\aux\\aux\\a.ts")).toBeUndefined()
+    expect(workspacePath("C:\\work\\aux", "C:\\work\\aux\\.. \\..\\x")).toBeUndefined()
+    expect(workspacePath("C:\\work", "C:\\work\\.. \\..\\x")).toBeUndefined()
+  })
+
+  test("takes a drive-like name as an ordinary name under a POSIX root only", () => {
+    expect(workspacePath(posix, "c:notes.md")).toBe("c:notes.md")
+    expect(workspacePath(windows, "c:notes.md")).toBeUndefined()
+    expect(workspacePath("relative", "c:notes.md")).toBeUndefined()
   })
 })
 

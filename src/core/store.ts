@@ -36,7 +36,7 @@ type Reads = {
  * Every open document, by key. The single place document state lives.
  *
  * Reads finish out of order, so each read gets a number when it starts, and a result is dropped once the
- * document holds something newer: a later read, a later **Reload**, or a completed save.
+ * document holds something newer: a later read, a later **Revert**, or a completed save.
  */
 export class DocumentStore {
   readonly #documents = new Map<string, DocumentState>()
@@ -44,16 +44,16 @@ export class DocumentStore {
   readonly #reads = new Map<string, Reads>()
   readonly #listeners = new Set<DocumentListener>()
 
-  /** Finds the document for a path, keeping the spelling it was first seen with. */
+  /**
+   * Finds the document for a path. While the document exists, every spelling of the path gives the spelling it was
+   * loaded with; nothing is kept for a path that is not loaded.
+   */
   locate(server: string, root: string, path: string): DocumentRef | undefined {
     const key = documentKey(server, root, path)
     const relative = workspacePath(root, path)
     if (key === undefined || relative === undefined) return undefined
 
-    const known = this.#paths.get(key)
-    if (known !== undefined) return { key, path: known }
-    this.#paths.set(key, relative)
-    return { key, path: relative }
+    return { key, path: this.#paths.get(key) ?? relative }
   }
 
   get(key: string): DocumentState | undefined {
@@ -65,22 +65,30 @@ export class DocumentStore {
   }
 
   /**
-   * Starts loading a document, creating it if needed (also **Reload**, which drops the draft). Returns the read
-   * number to pass to `resolve` with the result; results of earlier loads are dropped from now on.
+   * Starts loading a document found by `locate`, creating it if needed (also **Revert**, which drops the draft).
+   * Returns the read number to pass to `resolve` with the result; results of earlier loads are dropped from now on.
+   * Undefined while the document is being written: a read could see the file as before the write, so load again
+   * once the write ends, as VS Code does.
    */
-  load(key: string): number {
-    const read = this.startRead(key)
-    this.#reads.get(key)!.loading = read
+  load({ key, path }: DocumentRef): number | undefined {
+    if (this.#documents.get(key)?.status === "saving") return undefined
+
+    if (!this.#paths.has(key)) this.#paths.set(key, path)
+    const reads = this.#reads.get(key) ?? { started: 0, loading: 0, applied: 0 }
+    this.#reads.set(key, reads)
+    reads.loading = ++reads.started
     this.#apply(key, { type: "load" })
-    return read
+    return reads.loading
   }
 
-  /** Numbers a read of the file on disk, such as one after a change was seen, before it starts. */
-  startRead(key: string): number {
-    const reads = this.#reads.get(key) ?? { started: 0, loading: 0, applied: 0 }
-    reads.started++
-    this.#reads.set(key, reads)
-    return reads.started
+  /**
+   * Numbers a read of the file on disk, such as one after a change was seen, before it starts. Undefined for a
+   * document that does not exist: there is nothing to apply the result to.
+   */
+  startRead(key: string): number | undefined {
+    const reads = this.#reads.get(key)
+    if (!reads || !this.#documents.has(key)) return undefined
+    return ++reads.started
   }
 
   /**

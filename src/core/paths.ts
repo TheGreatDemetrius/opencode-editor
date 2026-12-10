@@ -15,19 +15,23 @@ const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]
 export function workspacePath(root: string, path: string): string | undefined {
   if (path.includes("\0") || root.includes("\0")) return undefined
 
+  const base = absoluteSegments(root, anyName)
   let relative = path
   if (isAbsolute(path)) {
-    const base = absoluteSegments(root)
-    const target = absoluteSegments(path)
-    if (!base || !target || base.windows !== target.windows) return undefined
-
+    if (!base) return undefined
     const same = base.windows ? (x: string, y: string) => x.toLowerCase() === y.toLowerCase() : (x: string, y: string) => x === y
+    // The root's own folders may have any name; names below it must be plain, checked before `..` is resolved.
+    const plainBelowRoot: NameCheck = (segment, depth) =>
+      (depth < base.segments.length && same(segment, base.segments[depth]!)) || isPlainName(segment)
+    const target = absoluteSegments(path, plainBelowRoot)
+    if (!target || base.windows !== target.windows) return undefined
+
     const head = [base.prefix, ...base.segments]
     const full = [target.prefix, ...target.segments]
     if (full.length <= head.length || !head.every((segment, i) => same(segment, full[i]!))) return undefined
     relative = full.slice(head.length).join("/")
-  } else if (/^[a-z]:/i.test(path)) {
-    // Relative to the current folder of a drive: `C:file`.
+  } else if (base?.windows !== false && /^[a-z]:/i.test(path)) {
+    // Relative to the current folder of a drive: `C:file`. Under a POSIX root it is an ordinary name.
     return undefined
   }
 
@@ -45,7 +49,7 @@ export function workspacePath(root: string, path: string): string | undefined {
  */
 export function fileKey(root: string, path: string): { workspace: string; file: string } | undefined {
   const relative = workspacePath(root, path)
-  const base = absoluteSegments(root)
+  const base = absoluteSegments(root, anyName)
   if (relative === undefined || !base) return undefined
 
   // A POSIX root's prefix is the separator itself.
@@ -55,6 +59,20 @@ export function fileKey(root: string, path: string): { workspace: string; file: 
   return { workspace: fold(workspace), file: fold(relative) }
 }
 
+/**
+ * The line ending of a file without line breaks, like `files.eol: auto` in VS Code: that of the server's system,
+ * told by the workspace path, since the server does not report it.
+ */
+export function defaultLineEnding(root: string): "\n" | "\r\n" {
+  return absoluteSegments(root, anyName)?.windows ? "\r\n" : "\n"
+}
+
+/** Whether a name may stand at a depth of a path (0 for the first name after the drive, share or `/`). */
+type NameCheck = (segment: string, depth: number) => boolean
+
+/** Accepts every name: for a workspace root, whose folders are not chosen through the plugin. */
+const anyName: NameCheck = () => true
+
 /** Whether a path is absolute on Windows or POSIX. */
 function isAbsolute(path: string) {
   return /^[\\/]/.test(path) || /^[a-z]:[\\/]/i.test(path)
@@ -62,12 +80,12 @@ function isAbsolute(path: string) {
 
 /**
  * Splits an absolute path into its root (drive, share or `/`) and normalized segments. Undefined for namespace
- * prefixes (`\\?\`, `\\.\`) and for paths that climb above their root.
+ * prefixes (`\\?\`, `\\.\`), for paths that climb above their root, and for names `check` refuses.
  */
-function absoluteSegments(path: string) {
+function absoluteSegments(path: string, check: NameCheck) {
   const drive = /^([a-z]:)[\\/]/i.exec(path)
   if (drive) {
-    const segments = normalize(path.slice(3).split(/[\\/]/))
+    const segments = normalize(path.slice(3).split(/[\\/]/), check)
     return segments && { windows: true, prefix: drive[1]!.toUpperCase(), segments }
   }
 
@@ -75,12 +93,12 @@ function absoluteSegments(path: string) {
     const parts = path.slice(2).split(/[\\/]/)
     const [server, share] = parts
     if (!server || !share || server === "?" || server === ".") return undefined
-    const segments = normalize(parts.slice(2))
+    const segments = normalize(parts.slice(2), check)
     return segments && { windows: true, prefix: `//${server}/${share}`, segments }
   }
 
   if (path.startsWith("/")) {
-    const segments = normalize(path.slice(1).split("/"))
+    const segments = normalize(path.slice(1).split("/"), check)
     return segments && { windows: false, prefix: "/", segments }
   }
 
@@ -91,7 +109,7 @@ function absoluteSegments(path: string) {
  * Resolves `.` and `..` and drops empty segments. Undefined when `..` climbs above the start or a name is not
  * plain: checked before resolving, so `a/.. /..` cannot climb out.
  */
-function normalize(parts: string[]) {
+function normalize(parts: string[], check: NameCheck = isPlainName) {
   const segments: string[] = []
   for (const part of parts) {
     if (part === "" || part === ".") continue
@@ -100,7 +118,7 @@ function normalize(parts: string[]) {
       segments.pop()
       continue
     }
-    if (!isPlainName(part)) return undefined
+    if (!check(part, segments.length)) return undefined
     segments.push(part)
   }
 

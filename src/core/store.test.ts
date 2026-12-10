@@ -1,27 +1,31 @@
 import { describe, expect, test } from "bun:test"
-import { DocumentStore, documentKey } from "./store"
-import type { DecodedFile } from "./text"
+import type { DocumentState } from "./document"
+import { DocumentStore, documentKey, type DocumentRef } from "./store"
+import { encodeFile, fingerprint, type DecodedFile } from "./text"
 
-const file = (text: string): DecodedFile => ({ kind: "text", text, bom: false })
-const key = documentKey("server", "/work", "a.txt")!
+const disk = (text: string) => ({ text, bom: false, eol: "\n" as const, hash: fingerprint(encodeFile(text, false, "\n")) })
+const file = (text: string): DecodedFile => ({ kind: "text", ...disk(text) })
+const clean = (text: string): DocumentState => ({ status: "clean", disk: disk(text) })
+
+const ref: DocumentRef = { key: documentKey("server", "/work", "a.txt")!, path: "a.txt" }
+const { key } = ref
 
 /** A store with one clean document holding `text`. */
 const opened = (text = "a") => {
   const store = new DocumentStore()
-  store.resolve(key, store.load(key), { type: "loaded", file: file(text) })
+  store.resolve(key, store.load(ref)!, { type: "loaded", file: file(text) })
   return store
 }
 
 describe("DocumentStore", () => {
   test("creates a document on load and ignores other events before", () => {
     const store = new DocumentStore()
-    expect(store.dispatch(key, { type: "edit", text: "x" })).toBeUndefined()
+    expect(store.dispatch(key, { type: "edit", text: "x", undone: false })).toBeUndefined()
     expect(store.resolve(key, 1, { type: "loaded", file: file("x") })).toBeUndefined()
     expect(store.get(key)).toBeUndefined()
 
-    const read = store.load(key)
-    store.resolve(key, read, { type: "loaded", file: file("a") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "a", bom: false } })
+    store.resolve(key, store.load(ref)!, { type: "loaded", file: file("a") })
+    expect(store.get(key)).toEqual(clean("a"))
     expect(store.keys()).toEqual([key])
   })
 
@@ -30,13 +34,12 @@ describe("DocumentStore", () => {
     const seen: string[] = []
     const stop = store.subscribe((changed, state) => seen.push(`${changed === key}:${state?.status}`))
 
-    store.load(key)
-    const read = store.load(key)
-    store.resolve(key, read, { type: "loaded", file: file("a") })
-    store.dispatch(key, { type: "edit", text: "a" })
+    store.load(ref)
+    store.resolve(key, store.load(ref)!, { type: "loaded", file: file("a") })
+    store.dispatch(key, { type: "edit", text: "a", undone: true })
     store.delete(key)
     stop()
-    store.load(key)
+    store.load(ref)
 
     expect(seen).toEqual(["true:loading", "true:clean", "true:undefined"])
   })
@@ -45,18 +48,18 @@ describe("DocumentStore", () => {
 describe("reads finishing out of order", () => {
   test("only the latest load applies", () => {
     const store = new DocumentStore()
-    const first = store.load(key)
-    const second = store.load(key)
+    const first = store.load(ref)!
+    const second = store.load(ref)!
 
     store.resolve(key, second, { type: "loaded", file: file("new") })
     store.resolve(key, first, { type: "loaded", file: file("old") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "new", bom: false } })
+    expect(store.get(key)).toEqual(clean("new"))
   })
 
   test("an earlier load finishing first is not applied either", () => {
     const store = new DocumentStore()
-    const first = store.load(key)
-    store.load(key)
+    const first = store.load(ref)!
+    store.load(ref)
 
     store.resolve(key, first, { type: "loaded", file: file("old") })
     expect(store.get(key)).toEqual({ status: "loading" })
@@ -64,65 +67,84 @@ describe("reads finishing out of order", () => {
 
   test("a change on disk does not finish a load", () => {
     const store = new DocumentStore()
-    const load = store.load(key)
-    const change = store.startRead(key)
+    const load = store.load(ref)!
+    const change = store.startRead(key)!
 
     store.resolve(key, change, { type: "diskChanged", file: file("x") })
     expect(store.get(key)).toEqual({ status: "loading" })
     store.resolve(key, load, { type: "loaded", file: file("a") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "a", bom: false } })
+    expect(store.get(key)).toEqual(clean("a"))
   })
 
   test("an older read of a change does not replace a newer one", () => {
     const store = opened()
-    const older = store.startRead(key)
-    const newer = store.startRead(key)
+    const older = store.startRead(key)!
+    const newer = store.startRead(key)!
 
     store.resolve(key, newer, { type: "diskChanged", file: file("c") })
     store.resolve(key, older, { type: "diskChanged", file: file("b") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "c", bom: false } })
+    expect(store.get(key)).toEqual(clean("c"))
   })
 
   test("a newer read with the same content still drops older ones", () => {
     const store = opened("a")
-    const older = store.startRead(key)
-    const newer = store.startRead(key)
+    const older = store.startRead(key)!
+    const newer = store.startRead(key)!
 
     store.resolve(key, newer, { type: "diskChanged", file: file("a") })
     store.resolve(key, older, { type: "diskChanged", file: file("b") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "a", bom: false } })
+    expect(store.get(key)).toEqual(clean("a"))
   })
 
   test("a read started before a load finished is dropped", () => {
     const store = opened("a")
-    const change = store.startRead(key)
-    store.resolve(key, store.load(key), { type: "loaded", file: file("b") })
+    const change = store.startRead(key)!
+    store.resolve(key, store.load(ref)!, { type: "loaded", file: file("b") })
 
     store.resolve(key, change, { type: "diskChanged", file: file("a") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "b", bom: false } })
+    expect(store.get(key)).toEqual(clean("b"))
   })
 
   test("a read started before a save completed does not bring back the old text", () => {
     const store = opened("a")
-    store.dispatch(key, { type: "edit", text: "b" })
-    store.dispatch(key, { type: "save" })
-    const change = store.startRead(key)
+    store.dispatch(key, { type: "edit", text: "b", undone: false })
+    store.dispatch(key, { type: "save", eol: "\n" })
+    const change = store.startRead(key)!
     store.dispatch(key, { type: "saved" })
 
     store.resolve(key, change, { type: "diskChanged", file: file("a") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "b", bom: false } })
+    expect(store.get(key)).toEqual(clean("b"))
 
-    store.resolve(key, store.startRead(key), { type: "diskChanged", file: file("c") })
-    expect(store.get(key)).toEqual({ status: "clean", disk: { text: "c", bom: false } })
+    store.resolve(key, store.startRead(key)!, { type: "diskChanged", file: file("c") })
+    expect(store.get(key)).toEqual(clean("c"))
+  })
+
+  test("revert waits for a write in progress", () => {
+    const store = opened("a")
+    store.dispatch(key, { type: "edit", text: "b", undone: false })
+    store.dispatch(key, { type: "save", eol: "\n" })
+
+    expect(store.load(ref)).toBeUndefined()
+    expect(store.get(key)).toMatchObject({ status: "saving" })
+
+    store.dispatch(key, { type: "saved" })
+    const read = store.load(ref)!
+    store.resolve(key, read, { type: "loaded", file: file("b") })
+    expect(store.get(key)).toEqual(clean("b"))
   })
 
   test("a deleted document drops its pending reads", () => {
     const store = opened()
-    const change = store.startRead(key)
+    const change = store.startRead(key)!
     store.delete(key)
 
     expect(store.resolve(key, change, { type: "diskChanged", file: file("b") })).toBeUndefined()
     expect(store.get(key)).toBeUndefined()
+  })
+
+  test("reads of a document that does not exist are not numbered", () => {
+    const store = new DocumentStore()
+    expect(store.startRead(key)).toBeUndefined()
   })
 })
 
@@ -149,13 +171,23 @@ describe("document keys", () => {
     expect(documentKey("s", "/work", "../x")).toBeUndefined()
   })
 
-  test("locate keeps the first spelling until the document is forgotten", () => {
+  test("workspaces with folders named like devices have keys", () => {
+    expect(documentKey("s", "C:\\work\\aux", "a.ts")).toBeDefined()
+    expect(documentKey("s", "/home/me/con", "a.ts")).toBeDefined()
+  })
+
+  test("locate gives the loaded spelling while the document exists", () => {
     const store = new DocumentStore()
     const root = "C:\\project"
     const first = store.locate("s", root, "Src\\App.ts")!
     expect(first.path).toBe("Src/App.ts")
-    expect(store.locate("s", root, "C:\\PROJECT\\src\\app.ts")).toEqual(first)
     expect(store.locate("s", root, "..\\x")).toBeUndefined()
+
+    // Not loaded: nothing is kept, each spelling stands for itself.
+    expect(store.locate("s", root, "src/app.ts")).toEqual({ key: first.key, path: "src/app.ts" })
+
+    store.load(first)
+    expect(store.locate("s", root, "C:\\PROJECT\\src\\app.ts")).toEqual(first)
 
     store.delete(first.key)
     expect(store.locate("s", root, "src/app.ts")).toEqual({ key: first.key, path: "src/app.ts" })

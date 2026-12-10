@@ -1,41 +1,87 @@
-export type LineEnding = "\n" | "\r\n" | "\r"
+/** The line endings a document can be saved with. A lone CR is read as a line break and saved as CRLF. */
+export type LineEnding = "\n" | "\r\n"
 
 export type ReadonlyReason = "utf-16" | "invalid-utf-8"
 
+/** A file as the editor shows it: line breaks are always LF in `text`. */
 export type DecodedFile =
-  | { kind: "text"; text: string; bom: boolean }
+  /**
+   * UTF-8: saved with `eol`, and with a BOM if it had one. `hash` is a fingerprint of the file as on disk, so that
+   * a change of line endings alone, which `text` does not show, still counts as a change.
+   */
+  | { kind: "text"; text: string; bom: boolean; eol: LineEnding; hash: string }
   /** Shown as text but never written back: UTF-16, or not valid UTF-8 (shown with replacement characters). */
   | { kind: "readonly"; text: string; reason: ReadonlyReason }
   | { kind: "binary" }
 
 const BOM = "﻿"
 
-export function decodeFile(bytes: Uint8Array): DecodedFile {
+/**
+ * Decodes a file read from disk. `fallback` is the line ending of a file without line breaks: CRLF under a Windows
+ * workspace, LF elsewhere (see `defaultLineEnding`).
+ */
+export function decodeFile(bytes: Uint8Array, fallback: LineEnding): DecodedFile {
   const utf16 = decodeUtf16(bytes)
-  if (utf16 !== undefined) return { kind: "readonly", text: utf16, reason: "utf-16" }
+  if (utf16 !== undefined) return { kind: "readonly", text: toLF(utf16), reason: "utf-16" }
 
   if (bytes.includes(0)) return { kind: "binary" }
 
   const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
   const body = bom ? bytes.subarray(3) : bytes
 
+  let text: string
   try {
     // `ignoreBOM` keeps a second BOM as text, so it survives a round trip.
-    return { kind: "text", text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body), bom }
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body)
   } catch {
-    return { kind: "readonly", text: new TextDecoder().decode(body), reason: "invalid-utf-8" }
+    return { kind: "readonly", text: toLF(new TextDecoder().decode(body)), reason: "invalid-utf-8" }
   }
+
+  return { kind: "text", text: toLF(text), bom, eol: lineEnding(text, fallback), hash: fingerprint(bytes) }
 }
 
-export function encodeFile(text: string, bom: boolean): Uint8Array {
-  return new TextEncoder().encode(bom ? BOM + text : text)
+/**
+ * A fingerprint of a file's bytes (cyrb53, 53 bits), for noticing that a file changed. Not cryptographic: equal
+ * fingerprints mean equal files only by a wide margin of probability.
+ */
+export function fingerprint(bytes: Uint8Array): string {
+  let h1 = 0xdeadbeef ^ bytes.length
+  let h2 = 0x41c6ce57 ^ bytes.length
+  for (const byte of bytes) {
+    h1 = Math.imul(h1 ^ byte, 2654435761)
+    h2 = Math.imul(h2 ^ byte, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
 }
 
-/** The ending new lines get, as in Notepad++: that of the first line. */
-export function lineEnding(text: string): LineEnding {
-  const match = /\r\n|\r|\n/.exec(text)
+/** The bytes to write: every line break as `eol`, and a BOM if asked. */
+export function encodeFile(text: string, bom: boolean, eol: LineEnding): Uint8Array {
+  const lines = toLF(text)
+  return new TextEncoder().encode((bom ? BOM : "") + (eol === "\n" ? lines : lines.replaceAll("\n", eol)))
+}
 
-  return (match?.[0] as LineEnding | undefined) ?? "\n"
+/**
+ * The line ending of a document, as in VS Code: CRLF when more than half of the line breaks are CRLF or CR, LF
+ * otherwise, and `fallback` for a text without line breaks.
+ */
+export function lineEnding(text: string, fallback: LineEnding): LineEnding {
+  let total = 0
+  let cr = 0
+  for (const match of text.matchAll(/\r\n?|\n/g)) {
+    total++
+    if (match[0] !== "\n") cr++
+  }
+
+  if (total === 0) return fallback
+  return cr > total / 2 ? "\r\n" : "\n"
+}
+
+/** Turns every line break into LF, as the editor holds text. */
+export function toLF(text: string): string {
+  return text.replace(/\r\n?/g, "\n")
 }
 
 /**

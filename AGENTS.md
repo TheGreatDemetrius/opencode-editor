@@ -19,7 +19,7 @@ Read it before changing behavior. The order of work and its status are in [docs/
 | --- | --- | --- |
 | [anomalyco/opencode](https://github.com/anomalyco/opencode) (branch `dev`) | `../opencode` | The host app and its plugin GUI API |
 | [TheGreatDemetrius/opencode-editor-plugin](https://github.com/TheGreatDemetrius/opencode-editor-plugin) | `../opencode-editor-plugin` | The earlier trial version |
-| [notepad-plus-plus/notepad-plus-plus](https://github.com/notepad-plus-plus/notepad-plus-plus) | `../notepad-plus-plus` | Behavior of unsaved changes and line endings |
+| [microsoft/vscode](https://github.com/microsoft/vscode) | `../vscode` | Document behavior: unsaved changes, hot exit, conflicts, line endings |
 
 ## Architecture
 

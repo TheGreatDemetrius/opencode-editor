@@ -1,11 +1,15 @@
-import type { DecodedFile, ReadonlyReason } from "./text"
-
-/** An editable file as read from disk: UTF-8 text with its own line endings, and whether it had a BOM. */
-export type DiskFile = { text: string; bom: boolean }
+import { encodeFile, fingerprint, type DecodedFile, type LineEnding, type ReadonlyReason } from "./text"
 
 /**
- * The state of one document. `draft` is the edited text, with the file's line endings; it exists only while it
- * differs from the disk. `error` is why the last save failed; it stays until a save succeeds.
+ * An editable file as read from disk or written: its text with LF line breaks, how to write it back, and the
+ * fingerprint of its bytes.
+ */
+export type DiskFile = { text: string; bom: boolean; eol: LineEnding; hash: string }
+
+/**
+ * The state of one document, after VS Code's text file model. `draft` is the edited text (LF line breaks); it exists
+ * while the document is modified, that is until it is saved, reverted, or undone back to the saved version. `error`
+ * is why the last save failed; it stays until a save succeeds.
  */
 export type DocumentState =
   /** Being read. */
@@ -22,16 +26,20 @@ export type DocumentState =
   | { status: "modified"; disk: DiskFile; draft: string; error?: string }
   /**
    * Edited, and the file changed on disk since: `base` is the file editing started from (null when unknown),
-   * `disk` is the file now.
+   * `disk` is the file now. Not shown until **Save**, which then asks.
    */
   | { status: "diverged"; base: DiskFile | null; disk: DecodedFile; draft: string; error?: string }
-  /** The file is gone. Without a draft there is nothing to show; with one, saving creates the file again. */
+  /**
+   * The file is gone. Its last text stays visible (`base`, null when it never existed); with a draft, saving
+   * creates the file again.
+   */
   | { status: "missing"; base: DiskFile | null; draft: string | null; error?: string }
   /**
-   * Being written. `previous` is the state the save started from, kept up to date with edits; `changed` is the
-   * last change seen on disk meanwhile, which applies only if the save fails.
+   * Being written. `previous` is the state the save started from, kept up to date with edits; `edited` tells
+   * whether the text changed meanwhile; `changed` is the last change seen on disk meanwhile, which applies only if
+   * the save fails.
    */
-  | { status: "saving"; previous: Edited; writing: DiskFile; changed?: DecodedFile | null }
+  | { status: "saving"; previous: Edited; writing: DiskFile; edited: boolean; changed?: DecodedFile | null }
 
 export type DocumentStatus = DocumentState["status"]
 
@@ -41,21 +49,27 @@ export type Edited = Extract<DocumentState, { status: "modified" | "diverged" }>
 type MissingDraft = Extract<DocumentState, { status: "missing" }> & { draft: string }
 
 export type DocumentEvent =
-  /** Reading started: opening, or **Reload** (which drops the draft). */
+  /** Reading started: opening, or **Revert** (which drops the draft). Waits for a write in progress: ignored. */
   | { type: "load" }
   /** The file was read; null when it does not exist. Applies only while loading. */
   | { type: "loaded"; file: DecodedFile | null }
   | { type: "tooLarge"; size: number }
   /** Reading failed. */
   | { type: "failed"; message: string }
-  /** The editor text changed, with the file's line endings. */
-  | { type: "edit"; text: string }
+  /**
+   * The editor text changed. `undone` is true when undo or redo brought it back to the saved version: as in VS
+   * Code, the document is then no longer modified, while typing the same text again keeps it modified.
+   */
+  | { type: "edit"; text: string; undone: boolean }
   /** The file changed on disk or was deleted (null). */
   | { type: "diskChanged"; file: DecodedFile | null }
-  /** Drops the draft and takes the file from disk. */
+  /** Drops the draft and takes the file as last seen on disk (**Revert** in the conflict dialog). */
   | { type: "discard" }
-  /** Starts writing the draft. The caller checks for conflicts first. */
-  | { type: "save" }
+  /**
+   * Starts writing the draft. The caller checks for conflicts first. `eol` is used when the file's own line ending
+   * is unknown (a file that never existed).
+   */
+  | { type: "save"; eol: LineEnding }
   | { type: "saved" }
   | { type: "saveFailed"; message: string }
 
@@ -63,7 +77,8 @@ export type DocumentEvent =
 export function transition(state: DocumentState, event: DocumentEvent): DocumentState {
   switch (event.type) {
     case "load":
-      return state.status === "loading" ? state : { status: "loading" }
+      // A read racing the write could show the file as it was before it.
+      return state.status === "loading" || state.status === "saving" ? state : { status: "loading" }
 
     case "loaded":
       if (state.status !== "loading") return state
@@ -76,7 +91,7 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
       return state.status === "loading" ? { status: "error", message: event.message } : state
 
     case "edit":
-      return edit(state, event.text)
+      return edit(state, event.text, event.undone)
 
     case "diskChanged":
       return diskChanged(state, event.file)
@@ -96,16 +111,18 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
     case "save": {
       if (!isEdited(state)) return state
       const { error: _, ...previous } = state
-      return { status: "saving", previous, writing: { text: state.draft, bom: bomOf(state) } }
+      const { bom, eol } = formatOf(state, event.eol)
+      const hash = fingerprint(encodeFile(state.draft, bom, eol))
+      return { status: "saving", previous, writing: { text: state.draft, bom, eol, hash }, edited: false }
     }
 
     case "saved": {
       if (state.status !== "saving") return state
+      // Edits made while writing stay as a draft over the written file, unless they were undone back to it.
       const { draft } = state.previous
-      // Edits made while writing stay as a draft over the written file.
-      return draft === state.writing.text
-        ? { status: "clean", disk: state.writing }
-        : { status: "modified", disk: state.writing, draft }
+      return state.edited && draft !== state.writing.text
+        ? { status: "modified", disk: state.writing, draft }
+        : { status: "clean", disk: state.writing }
     }
 
     case "saveFailed": {
@@ -116,15 +133,16 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
   }
 }
 
-/** The text the editor shows, or null when there is none. */
+/** The text the editor shows (LF line breaks), or null when there is none. */
 export function editorText(state: DocumentState): string | null {
   switch (state.status) {
     case "clean":
       return state.disk.text
     case "modified":
     case "diverged":
-    case "missing":
       return state.draft
+    case "missing":
+      return state.draft ?? state.base?.text ?? null
     case "saving":
       return state.previous.draft
     case "readonly":
@@ -148,7 +166,7 @@ function isEdited(state: DocumentState): state is Edited {
 function fromFile(file: DecodedFile): DocumentState {
   switch (file.kind) {
     case "text":
-      return { status: "clean", disk: { text: file.text, bom: file.bom } }
+      return { status: "clean", disk: { text: file.text, bom: file.bom, eol: file.eol, hash: file.hash } }
     case "readonly":
       return { status: "readonly", reason: file.reason, text: file.text }
     case "binary":
@@ -156,21 +174,24 @@ function fromFile(file: DecodedFile): DocumentState {
   }
 }
 
-function edit(state: DocumentState, text: string): DocumentState {
+function edit(state: DocumentState, text: string, undone: boolean): DocumentState {
   switch (state.status) {
     case "clean":
-      return text === state.disk.text ? state : { status: "modified", disk: state.disk, draft: text }
+      return undone ? state : { status: "modified", disk: state.disk, draft: text }
     case "modified":
-      if (text === state.disk.text) return { status: "clean", disk: state.disk }
+      if (undone) return { status: "clean", disk: state.disk }
       return text === state.draft ? state : { ...state, draft: text }
     case "diverged":
-      if (state.disk.kind === "text" && text === state.disk.text) return fromFile(state.disk)
+      // Back at the saved version with nothing to keep: follow the disk, as a clean document does.
+      if (undone) return fromFile(state.disk)
       return text === state.draft ? state : { ...state, draft: text }
     case "missing":
-      // Without a draft the editor shows no text to edit.
-      return state.draft === null || text === state.draft ? state : { ...state, draft: text }
+      // Without a draft and without a last text there is nothing to edit.
+      if (state.draft === null && state.base === null) return state
+      if (undone) return state.draft === null ? state : { status: "missing", base: state.base, draft: null }
+      return text === state.draft ? state : { ...state, draft: text }
     case "saving":
-      return text === state.previous.draft ? state : { ...state, previous: { ...state.previous, draft: text } }
+      return { ...state, previous: { ...state.previous, draft: text }, edited: true }
     default:
       return state
   }
@@ -196,7 +217,10 @@ function diskChanged(state: DocumentState, file: DecodedFile | null): DocumentSt
   }
 }
 
-/** Places a draft over the file now on disk, relative to the file editing started from. */
+/**
+ * Places a draft over the file now on disk, relative to the file editing started from. As in VS Code, the draft
+ * stays modified even if the disk now has the same text.
+ */
 function rebase(
   state: Extract<DocumentState, { status: "modified" | "diverged" | "missing" }>,
   base: DiskFile | null,
@@ -209,21 +233,34 @@ function rebase(
   if (!file) {
     return state.status === "missing" ? state : { status: "missing", base, draft, ...extra }
   }
-  if (file.kind === "text" && file.text === draft) return fromFile(file)
   if (base && sameFile(file, base)) {
     return state.status === "modified" ? state : { status: "modified", disk: base, draft, ...extra }
   }
-  if (state.status === "diverged" && state.disk === file) return state
+  if (state.status === "diverged" && sameDecoded(state.disk, file)) return state
 
   return { status: "diverged", base, disk: file, draft, ...extra }
 }
 
+/** Whether a file read from disk is the given file, down to its line endings. */
 function sameFile(file: DecodedFile, disk: DiskFile) {
-  return file.kind === "text" && file.text === disk.text && file.bom === disk.bom
+  return file.kind === "text" && file.hash === disk.hash
 }
 
-function bomOf(state: Edited) {
-  if (state.status === "modified") return state.disk.bom
-  if (state.base) return state.base.bom
-  return state.status === "diverged" && state.disk.kind === "text" ? state.disk.bom : false
+function sameDecoded(a: DecodedFile, b: DecodedFile) {
+  switch (a.kind) {
+    case "text":
+      return b.kind === "text" && a.hash === b.hash
+    case "readonly":
+      return b.kind === "readonly" && a.reason === b.reason && a.text === b.text
+    case "binary":
+      return b.kind === "binary"
+  }
+}
+
+/** How to write a draft: as the file it started from, else as the file now on disk, else plain UTF-8. */
+function formatOf(state: Edited, eol: LineEnding): { bom: boolean; eol: LineEnding } {
+  const file = state.status === "modified" ? state.disk : state.base
+  if (file) return { bom: file.bom, eol: file.eol }
+  if (state.status === "diverged" && state.disk.kind === "text") return { bom: state.disk.bom, eol: state.disk.eol }
+  return { bom: false, eol }
 }
