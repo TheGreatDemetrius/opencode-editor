@@ -1,0 +1,121 @@
+import { createSignal, type Signal } from "solid-js"
+import { isModified, type DocumentState } from "../core/document"
+import { DocumentStore } from "../core/store"
+import { encodeFile } from "../core/text"
+import type { FileAccess, FileTarget } from "./files"
+
+/**
+ * Opens, saves and reverts documents: the document store, with the reads and writes that drive it. Its `state` is
+ * reactive, for the interface.
+ */
+export class Documents {
+  readonly #store = new DocumentStore()
+  readonly #files: FileAccess
+  /** Where each document's file is, for reading and writing it. */
+  readonly #targets = new Map<string, FileTarget>()
+  /** Documents the user chose to open although they are large. */
+  readonly #large = new Set<string>()
+  readonly #signals = new Map<string, Signal<DocumentState | undefined>>()
+
+  constructor(files: FileAccess) {
+    this.#files = files
+    this.#store.subscribe((key, state) => this.#signals.get(key)?.[1](() => state))
+  }
+
+  /** The document of a file of a workspace; undefined for a path outside the workspace. */
+  locate(server: string, root: string, path: string): FileTarget | undefined {
+    const ref = this.#store.locate(server, root, path)
+    return ref && { key: ref.key, server, root, path: ref.path }
+  }
+
+  /** A document's state. Reactive. */
+  state(key: string): DocumentState | undefined {
+    let signal = this.#signals.get(key)
+    if (!signal) {
+      signal = createSignal(this.#store.get(key), { equals: false })
+      this.#signals.set(key, signal)
+    }
+    return signal[0]()
+  }
+
+  /** A document's state, without following it. */
+  current(key: string): DocumentState | undefined {
+    return this.#store.get(key)
+  }
+
+  /** Loads a document unless it is open already. */
+  open(target: FileTarget): void {
+    if (!this.#store.get(target.key)) void this.#load(target)
+  }
+
+  /** Opens a document that waits because it is large. */
+  openLarge(key: string): void {
+    const target = this.#targets.get(key)
+    if (!target) return
+    this.#large.add(key)
+    void this.#load(target)
+  }
+
+  /** Reads a document again after reading it failed. */
+  retry(key: string): void {
+    const target = this.#targets.get(key)
+    if (target && this.#store.get(key)?.status === "error") void this.#load(target)
+  }
+
+  /** Applies a change of the editor text; `undone` when undo or redo brought it back to the saved version. */
+  edit(key: string, text: string, undone: boolean): DocumentState | undefined {
+    return this.#store.dispatch(key, { type: "edit", text, undone })
+  }
+
+  /** Writes a document's unsaved changes. */
+  async save(key: string): Promise<void> {
+    const target = this.#targets.get(key)
+    const state = this.#store.get(key)
+    if (!target || !state || !isModified(state) || state.status === "saving") return
+
+    const saving = this.#store.dispatch(key, { type: "save", eol: this.#files.lineEnding(target) })
+    if (saving?.status !== "saving") return
+
+    const { text, bom, eol } = saving.writing
+    try {
+      await this.#files.write(target, encodeFile(text, bom, eol))
+      this.#store.dispatch(key, { type: "saved" })
+    } catch (error) {
+      this.#store.dispatch(key, { type: "saveFailed", message: this.#files.message(error) })
+    }
+  }
+
+  /** Drops a document's unsaved changes and reads it again. `confirm` asks first when there are any. */
+  async revert(key: string, confirm: () => Promise<boolean>): Promise<void> {
+    const target = this.#targets.get(key)
+    const state = this.#store.get(key)
+    if (!target || !state || state.status === "saving") return
+    if (isModified(state) && !(await confirm())) return
+
+    void this.#load(target)
+  }
+
+  /** Forgets a document no tab shows any more. Unsaved changes stay in memory, so the file opens with them again. */
+  release(key: string): void {
+    const state = this.#store.get(key)
+    if (state && isModified(state)) return
+
+    this.#store.delete(key)
+    this.#targets.delete(key)
+    this.#large.delete(key)
+  }
+
+  /** Listens to every change of a document, and to its removal (undefined). */
+  subscribe(listener: (key: string, state: DocumentState | undefined) => void): () => void {
+    return this.#store.subscribe(listener)
+  }
+
+  async #load(target: FileTarget) {
+    const read = this.#store.load(target)
+    if (read === undefined) return
+    this.#targets.set(target.key, target)
+
+    const event = await this.#files.read(target, this.#large.has(target.key))
+    this.#store.resolve(target.key, read, event)
+  }
+}

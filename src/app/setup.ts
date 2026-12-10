@@ -1,9 +1,9 @@
 import { Command, MenuItem, type Plugin } from "@opencode/plugin/gui"
 import type { definition } from "../definition"
+import { setupPanel } from "./panel"
 
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
-  // Placeholder until the file tree and the editor panel exist.
-  const open = () => void ctx.toast.show({ title: ctx.t("open.unavailable") })
+  const panel = setupPanel(ctx)
 
   ctx.add(Command, (): Command => ({
     id: "open",
@@ -11,7 +11,22 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     group: ctx.t("command.category"),
     bind: "mod+alt+e",
     enabled: !!ctx.sessions.current(),
-    run: open,
+    run: () => panel.open(),
+  }))
+
+  ctx.add(Command, (): Command => ({
+    id: "save",
+    title: ctx.t("command.save"),
+    group: ctx.t("command.category"),
+    bind: "mod+s",
+    // Only while the keyboard focus is in the editor's panel.
+    scope: "[data-opencode-editor]",
+    editable: true,
+    enabled: panel.shown() !== undefined,
+    run: () => {
+      const key = panel.shown()
+      if (key !== undefined) panel.save(key)
+    },
   }))
 
   ctx.add(MenuItem, (): MenuItem => ({
@@ -20,6 +35,6 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     title: ctx.t("command.open"),
     icon: "pencil-line",
     keybind: `${ctx.id}.open`,
-    run: open,
+    run: () => panel.open(),
   }))
 }

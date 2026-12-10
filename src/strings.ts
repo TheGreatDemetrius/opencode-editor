@@ -1,6 +1,42 @@
 /** Every user-facing string of the plugin. */
 export const en = {
-  "command.open": "Edit file",
   "command.category": "Editor",
-  "open.unavailable": "The editor is not implemented yet.",
+  "command.open": "Edit file",
+  "command.save": "Save file",
+
+  "panel.title": "Editor",
+  "start.title": "Edit file",
+  "start.hint": "Select a file to edit",
+
+  "files.show": "Show files",
+  "files.hide": "Hide files",
+  "files.resize": "Resize files",
+  "files.unavailable": "The file tree is not available.",
+  "files.back": "Back to the file",
+
+  "toolbar.save": "Save",
+  "toolbar.revert": "Revert",
+  "toolbar.modified": "Unsaved changes",
+  "toolbar.deleted": "Deleted",
+  "toolbar.readonly": "Read-only",
+
+  "editor.label": "Text of {{path}}",
+
+  "state.large": "This file is {{size}}. Large files may be slow to edit.",
+  "state.large.open": "Open anyway",
+  "state.binary": "This file is binary and can't be edited.",
+  "state.utf16": "This file is UTF-16. Only UTF-8 files can be edited.",
+  "state.invalidUtf8": "This file is not valid UTF-8. It can't be edited.",
+  "state.notFound": "Couldn't find this file",
+  "state.failed": "Couldn't open this file: {{message}}",
+  "state.saveFailed": "Couldn't save this file: {{message}}",
+  "state.retry": "Retry",
+
+  "revert.title": "Revert unsaved changes?",
+  "revert.description": "Your changes to {{name}} will be lost.",
+  "revert.confirm": "Revert",
+
+  "error.outside": "This file is outside the workspace.",
+  "error.server": "The server is unavailable.",
+  "error.unknown": "Unknown error",
 }
