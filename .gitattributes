@@ -1,0 +1,4 @@
+* text=auto eol=lf
+
+# Tests depend on the exact bytes of these files: BOM, line endings, invalid UTF-8.
+test/fixtures/** -text

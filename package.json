@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "opencode-editor",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "Quick edits to workspace files in OpenCode Desktop",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheGreatDemetrius/opencode-editor.git"
+  },
+  "keywords": ["opencode", "opencode-plugin", "editor", "codemirror"],
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun test && bun run build",
+    "prepublishOnly": "bun run check"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@opencode/plugin": "~2.5.1",
+    "@types/bun": "^1.4",
+    "codemirror": "^6.0.2",
+    "solid-js": "~1.9",
+    "typescript": "^5.9",
+    "vite": "^7",
+    "vite-plugin-solid": "^2.11"
+  }
+}
