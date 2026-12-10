@@ -13,6 +13,7 @@ import { Documents, type ConflictChoice } from "./documents"
 import { Drafts } from "./drafts"
 import { FileAccess, type FileTarget } from "./files"
 import { restoreTabs } from "./restore"
+import { FileSearch } from "./search"
 import { FileWatcher } from "./watch"
 
 /** Every tab of the panel shares one render, so the editor and the tree stay mounted across tabs. */
@@ -50,6 +51,9 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
   })
   // Keeps open documents in step with their files on disk.
   new FileWatcher(ctx, documents)
+
+  const searches = new FileSearch(ctx)
+  ctx.signal.addEventListener("abort", () => searches.dispose())
 
   const [shown, setShown] = createSignal<string>()
   const [mobileFiles, setMobileFiles] = createSignal<Readonly<Record<string, string>>>({})
@@ -110,14 +114,14 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     target,
     state: (key) => documents.state(key),
     open: (target) => documents.open(target),
-    pick(session, path) {
+    pick(session, path, permanent) {
       const file = documents.locate(session.server.id, session.directory, path)
       if (!file) {
         ctx.toast.show({ variant: "error", title: ctx.t("error.outside") })
         return
       }
       // The preview tab: the next pick replaces it, the first edit keeps it.
-      ctx.layout.open(panelKey(fileTabId(file.path)), session, { tab: "preview" })
+      ctx.layout.open(panelKey(fileTabId(file.path)), session, permanent ? undefined : { tab: "preview" })
     },
     edit(session, target, text, undone) {
       const before = documents.current(target.key)
@@ -132,6 +136,11 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     openLarge: (key) => documents.openLarge(key),
     retry: (key) => documents.retry(key),
     shown: (key) => setShown(key),
+    filter: (session) => searches.query(session),
+    setFilter: (session, value) => searches.setQuery(session, value),
+    filterView: (session) => searches.view(session),
+    syncFilter: (session) => searches.sync(session),
+    retryFilter: (session) => searches.retry(session),
     mobileFile: (session) => mobileFiles()[session.key],
     setMobileFile,
     mobileTree: (session) => mobileTrees().has(session.key),

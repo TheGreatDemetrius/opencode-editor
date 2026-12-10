@@ -13,6 +13,13 @@ export const en = {
   "files.resize": "Resize files",
   "files.unavailable": "The file tree is not available.",
   "files.back": "Back to the file",
+  "files.filter": "Filter files",
+  "files.filter.clear": "Clear filter",
+  "files.search.loading": "Searching…",
+  "files.search.failed": "Couldn't search files",
+  "files.search.timeout": "The server took too long to answer",
+  "files.search.offline": "Can't reach this server",
+  "files.search.empty": "No matching files",
 
   "toolbar.save": "Save",
   "toolbar.revert": "Revert",

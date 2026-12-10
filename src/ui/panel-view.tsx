@@ -52,16 +52,23 @@ export function PanelView(props: PanelViewProps) {
   createEffect(() => props.model.shown(panel.visible() ? target()?.key : undefined))
   onCleanup(() => props.model.shown(undefined))
 
-  const pick = (path: string) => {
+  const pick = (path: string, permanent = false) => {
     if (mobile()) {
       props.model.setMobileFile(props.session(), path)
       setTreeOpen(false)
     }
-    props.model.pick(props.session(), path)
+    props.model.pick(props.session(), path, permanent)
   }
 
   const tree = () => (
-    <Tree session={props.session()} screen={props.screen} active={target()?.path} onFileClick={pick} />
+    <Tree
+      session={props.session()}
+      screen={props.screen}
+      active={target()?.path}
+      onFileClick={pick}
+      onFileOpen={(path) => pick(path, true)}
+      model={props.model}
+    />
   )
 
   const document = (leading: JSX.Element) => (
