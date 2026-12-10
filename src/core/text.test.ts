@@ -26,6 +26,20 @@ describe("decodeFile", () => {
   test("rejects binary files", async () => {
     expect(decodeFile(await fixture("binary.bin"))).toEqual({ kind: "binary" })
   })
+
+  for (const name of ["utf16le.txt", "utf16be.txt", "utf16le-nobom.txt"]) {
+    test(`opens ${name} read-only rather than as binary`, async () => {
+      expect(decodeFile(await fixture(name))).toEqual({ kind: "readonly", text: "one\r\ntwo\r\n", reason: "utf-16" })
+    })
+  }
+
+  test("keeps binary data with alternating NULs binary", () => {
+    expect(decodeFile(new Uint8Array([0x01, 0, 0x02, 0, 0x03, 0]))).toEqual({ kind: "binary" })
+  })
+
+  test("leaves UTF-32 to the binary check", () => {
+    expect(decodeFile(new Uint8Array([0xff, 0xfe, 0, 0, 0x61, 0, 0, 0]))).toEqual({ kind: "binary" })
+  })
 })
 
 describe("lineEnding", () => {
