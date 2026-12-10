@@ -2,14 +2,13 @@
 
 ## Project overview
 
-`opencode-editor` is a public plugin for OpenCode Desktop: a CodeMirror 6 editor for quick edits to
-workspace files while working with an agent.
+`opencode-editor` is a public plugin for OpenCode Desktop: a CodeMirror 6 editor for quick edits to workspace files while working with an agent.
 
 ## Related repositories
 
 | Repository | Local path | Used for |
 | --- | --- | --- |
-| [anomalyco/opencode](https://github.com/anomalyco/opencode) (branch `dev`) | `../opencode` | The host app and its plugin GUI API |
+| [anomalyco/opencode](https://github.com/anomalyco/opencode) | `../opencode` | The host app and its plugin GUI API |
 | [microsoft/vscode](https://github.com/microsoft/vscode) | `../vscode` | Document behavior: unsaved changes, hot exit, conflicts, line endings |
 
 ## Architecture
@@ -18,8 +17,7 @@ Three layers; dependencies point downward only.
 
 1. UI: Solid components (tree, editor, toolbar). They hold no document state.
 2. App adapter: the only place that uses the OpenCode API (tabs, commands, dialogs, files, storage).
-3. Core: pure modules with no Solid components or app API (documents and drafts, saving and conflicts,
-   paths and line endings).
+3. Core: pure modules with no Solid components or app API (documents and drafts, saving and conflicts, paths and line endings).
 
 Source layout: `src/gui.tsx` (bundle entry), `src/definition.ts`, `src/strings.ts` (the string catalog),
 `src/app/` (adapter), `src/core/` (pure modules). UI components go in `src/ui/`, CodeMirror extensions in
