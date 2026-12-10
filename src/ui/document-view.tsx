@@ -2,7 +2,7 @@ import { usePlugin, type MountedSession } from "@opencode/plugin/gui"
 import { Match, Show, Switch, type JSX } from "solid-js"
 import type { FileTarget } from "../app/files"
 import { editorText, isModified, type DocumentState } from "../core/document"
-import { formatSize } from "../core/size"
+import { formatSize, LARGE_FILE_SIZE } from "../core/size"
 import type { definition } from "../definition"
 import { Editor } from "./editor"
 import type { EditorModel } from "./model"
@@ -32,15 +32,13 @@ export function DocumentView(props: DocumentViewProps) {
           </div>
         </Match>
         <Match when={narrow(state(), "large")}>
-          {(large) => (
-            <Message
-              action={
-                <ctx.ui.Button onClick={() => props.model.openLarge(key())}>{ctx.t("state.large.open")}</ctx.ui.Button>
-              }
-            >
-              {ctx.t("state.large", { size: formatSize(large().size) })}
-            </Message>
-          )}
+          <Message
+            action={
+              <ctx.ui.Button onClick={() => props.model.openLarge(key())}>{ctx.t("state.large.open")}</ctx.ui.Button>
+            }
+          >
+            {ctx.t("state.large", { size: formatSize(LARGE_FILE_SIZE) })}
+          </Message>
         </Match>
         <Match when={narrow(state(), "error")}>
           {(error) => (

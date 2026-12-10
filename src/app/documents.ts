@@ -2,24 +2,30 @@ import { createSignal, type Signal } from "solid-js"
 import { isModified, type DocumentState } from "../core/document"
 import { DocumentStore } from "../core/store"
 import { encodeFile } from "../core/text"
+import type { Drafts } from "./drafts"
 import type { FileAccess, FileTarget } from "./files"
 
 /**
- * Opens, saves and reverts documents: the document store, with the reads and writes that drive it. Its `state` is
- * reactive, for the interface.
+ * Opens, saves and reverts documents: the document store, with the reads and writes that drive it, and the drafts
+ * kept between restarts. Its `state` is reactive, for the interface.
  */
 export class Documents {
   readonly #store = new DocumentStore()
   readonly #files: FileAccess
+  readonly #drafts: Drafts
   /** Where each document's file is, for reading and writing it. */
   readonly #targets = new Map<string, FileTarget>()
   /** Documents the user chose to open although they are large. */
   readonly #large = new Set<string>()
   readonly #signals = new Map<string, Signal<DocumentState | undefined>>()
 
-  constructor(files: FileAccess) {
+  constructor(files: FileAccess, drafts: Drafts) {
     this.#files = files
-    this.#store.subscribe((key, state) => this.#signals.get(key)?.[1](() => state))
+    this.#drafts = drafts
+    this.#store.subscribe((key, state) => {
+      this.#drafts.changed(key, state, this.#targets.get(key))
+      this.#signals.get(key)?.[1](() => state)
+    })
   }
 
   /** The document of a file of a workspace; undefined for a path outside the workspace. */
@@ -43,9 +49,9 @@ export class Documents {
     return this.#store.get(key)
   }
 
-  /** Loads a document unless it is open already. */
+  /** Loads a document unless it is open already, with its draft kept from before a restart, if any. */
   open(target: FileTarget): void {
-    if (!this.#store.get(target.key)) void this.#load(target)
+    if (!this.#store.get(target.key)) void this.#load(target, true)
   }
 
   /** Opens a document that waits because it is large. */
@@ -53,17 +59,21 @@ export class Documents {
     const target = this.#targets.get(key)
     if (!target) return
     this.#large.add(key)
-    void this.#load(target)
+    void this.#load(target, true)
   }
 
   /** Reads a document again after reading it failed. */
   retry(key: string): void {
     const target = this.#targets.get(key)
-    if (target && this.#store.get(key)?.status === "error") void this.#load(target)
+    if (target && this.#store.get(key)?.status === "error") void this.#load(target, true)
   }
 
-  /** Applies a change of the editor text; `undone` when undo or redo brought it back to the saved version. */
-  edit(key: string, text: string, undone: boolean): DocumentState | undefined {
+  /**
+   * Applies a change of the editor text made in a session (its key); `undone` when undo or redo brought it back to
+   * the saved version.
+   */
+  edit(key: string, text: string, undone: boolean, session: string): DocumentState | undefined {
+    this.#drafts.edited(key, session)
     return this.#store.dispatch(key, { type: "edit", text, undone })
   }
 
@@ -92,10 +102,13 @@ export class Documents {
     if (!target || !state || state.status === "saving") return
     if (isModified(state) && !(await confirm())) return
 
-    void this.#load(target)
+    void this.#load(target, false)
   }
 
-  /** Forgets a document no tab shows any more. Unsaved changes stay in memory, so the file opens with them again. */
+  /**
+   * Forgets a document no tab shows any more. Unsaved changes stay in memory, so the file opens with them again; they
+   * are stored too, for after a restart.
+   */
   release(key: string): void {
     const state = this.#store.get(key)
     if (state && isModified(state)) return
@@ -110,12 +123,16 @@ export class Documents {
     return this.#store.subscribe(listener)
   }
 
-  async #load(target: FileTarget) {
+  /** Reads a document. `restore` opens it with its stored draft; without it (**Revert**) the stored draft goes. */
+  async #load(target: FileTarget, restore: boolean) {
+    this.#targets.set(target.key, target)
     const read = this.#store.load(target)
     if (read === undefined) return
-    this.#targets.set(target.key, target)
+    if (!restore) this.#drafts.discard(target.key)
 
     const event = await this.#files.read(target, this.#large.has(target.key))
-    this.#store.resolve(target.key, read, event)
+    // Taken once the file is read: a draft stored meanwhile is newer.
+    const draft = restore && event.type === "loaded" ? this.#drafts.take(target.key) : undefined
+    this.#store.resolve(target.key, read, draft && event.type === "loaded" ? { ...event, draft } : event)
   }
 }

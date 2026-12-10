@@ -33,10 +33,16 @@ export class FileAccess {
     const server = this.#ctx.servers.get(target.server)
     if (!server) return { type: "failed", message: this.#ctx.t("error.server") }
 
+    const input = { location: { directory: target.root }, path: target.path }
     try {
+      const probe = large
+        ? undefined
+        : await probeSize(() => server.client.file.read(input, { headers: { range: LIMIT_RANGE } }))
+      if (probe === "over") return { type: "tooLarge" }
       // Raw bytes, not the app's decoded text: only they show a BOM, line endings and invalid UTF-8.
-      const bytes = await server.client.file.read({ location: { directory: target.root }, path: target.path })
-      if (!large && bytes.length > LARGE_FILE_SIZE) return { type: "tooLarge", size: bytes.length }
+      const bytes = probe instanceof Uint8Array ? probe : await server.client.file.read(input)
+      // The file may have grown since the size was checked.
+      if (!large && bytes.length > LARGE_FILE_SIZE) return { type: "tooLarge" }
       return { type: "loaded", file: decodeFile(bytes, this.lineEnding(target)) }
     } catch (error) {
       if (isTagged(error, "FileNotFoundError")) return { type: "loaded", file: null }
@@ -70,6 +76,36 @@ export class FileAccess {
     }
     return this.#ctx.t("error.unknown")
   }
+}
+
+/** The first byte past the size limit: a file has it only when it is over the limit. */
+const LIMIT_RANGE = `bytes=${LARGE_FILE_SIZE}-${LARGE_FILE_SIZE}`
+
+/**
+ * Whether a file is over the size limit, learned without reading it: `probe` asks for the first byte past the limit.
+ * The server answers 206 when the file has that byte and 416 when it does not. The client takes only a 200 and drops
+ * the body of any other answer, so the status comes back in its error. A server that ignores the range sends the
+ * whole file with a 200: then the bytes come back, unless there are too many. Any other failure is thrown, as a full
+ * read would throw it.
+ */
+export async function probeSize(probe: () => Promise<Uint8Array>): Promise<"over" | "within" | Uint8Array> {
+  try {
+    const bytes = await probe()
+    return bytes.length > LARGE_FILE_SIZE ? "over" : bytes
+  } catch (error) {
+    const status = unexpectedStatus(error)
+    if (status === 206) return "over"
+    if (status === 416) return "within"
+    throw error
+  }
+}
+
+/** The status of an answer the client did not expect, as its error carries it. */
+function unexpectedStatus(error: unknown): number | undefined {
+  if (!(error instanceof Error) || !("reason" in error) || error.reason !== "UnexpectedStatus") return undefined
+  const cause = error.cause
+  if (typeof cause !== "object" || cause === null || !("status" in cause)) return undefined
+  return typeof cause.status === "number" ? cause.status : undefined
 }
 
 /** Whether a target's path is a plain path inside its workspace, as `workspacePath` spells it. */

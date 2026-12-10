@@ -9,7 +9,9 @@ import { PanelView } from "../ui/panel-view"
 import { TabLabel } from "../ui/tab-label"
 import { ViewCache } from "../ui/view-cache"
 import { Documents } from "./documents"
+import { Drafts } from "./drafts"
 import { FileAccess, type FileTarget } from "./files"
+import { restoreTabs } from "./restore"
 
 /** Every tab of the panel shares one render, so the editor and the tree stay mounted across tabs. */
 const GROUP = "editor"
@@ -25,7 +27,15 @@ export type EditorPanel = {
 
 /** The side panel: its tabs, its render, and the documents behind them. */
 export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
-  const documents = new Documents(new FileAccess(ctx))
+  const drafts = new Drafts(ctx.stores.drafts, (target) =>
+    ctx.toast.show({
+      title: ctx.t("drafts.tooLarge", { name: fileName(target.path) }),
+      description: ctx.t("drafts.tooLarge.description"),
+    }),
+  )
+  // Drafts waiting for the delay are written when the plugin goes away, so a reload keeps them.
+  ctx.signal.addEventListener("abort", () => drafts.flush())
+  const documents = new Documents(new FileAccess(ctx), drafts)
   const views = new ViewCache()
   documents.subscribe((key, state) => {
     if (!state) views.delete(key)
@@ -77,7 +87,7 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     },
     edit(session, target, text, undone) {
       const before = documents.current(target.key)
-      const after = documents.edit(target.key, text, undone)
+      const after = documents.edit(target.key, text, undone, session.key)
       // The first edit keeps the preview tab.
       if (before && !isModified(before) && after && isModified(after)) {
         ctx.layout.open(panelKey(fileTabId(target.path)), session)
@@ -182,6 +192,18 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
       )
       if (!elsewhere) documents.release(closed.key)
     },
+  })
+
+  restoreTabs(ctx, drafts.stored(), (session, path) => {
+    const file = locate(session, path)
+    if (!file) return
+    const open = ctx.layout.stored(session).some((id) => {
+      const shown = tabPath(id)
+      return shown !== undefined && locate(session, shown)?.key === file.key
+    })
+    if (!open) ctx.layout.open(panelKey(fileTabId(file.path)), session, { tab: "append" })
+    // Read now, so the tab shows the draft's mark before it is selected.
+    documents.open(file)
   })
 
   return {

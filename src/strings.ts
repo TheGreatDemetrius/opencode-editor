@@ -22,7 +22,7 @@ export const en = {
 
   "editor.label": "Text of {{path}}",
 
-  "state.large": "This file is {{size}}. Large files may be slow to edit.",
+  "state.large": "This file is over {{size}}. Large files may be slow to edit.",
   "state.large.open": "Open anyway",
   "state.binary": "This file is binary and can't be edited.",
   "state.utf16": "This file is UTF-16. Only UTF-8 files can be edited.",
@@ -31,6 +31,9 @@ export const en = {
   "state.failed": "Couldn't open this file: {{message}}",
   "state.saveFailed": "Couldn't save this file: {{message}}",
   "state.retry": "Retry",
+
+  "drafts.tooLarge": "Unsaved changes to {{name}} won't be kept after a restart",
+  "drafts.tooLarge.description": "They are too large to store. Save the file to keep them.",
 
   "revert.title": "Revert unsaved changes?",
   "revert.description": "Your changes to {{name}} will be lost.",

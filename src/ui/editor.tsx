@@ -3,7 +3,7 @@ import { EditorView, type ViewUpdate } from "@codemirror/view"
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import { setDark, setReadOnly, editorExtensions } from "../codemirror/extensions"
 import { currentVersion, isSavedVersion, setSaved, setWriting, writingVersion } from "../codemirror/version"
-import { editorText, type DocumentState } from "../core/document"
+import { editorText, isModified, type DocumentState } from "../core/document"
 import { detectIndent } from "../core/indent"
 import type { ViewCache, ViewEntry } from "./view-cache"
 
@@ -35,8 +35,12 @@ export function Editor(props: EditorProps) {
   /** The document the view shows. */
   let shown: string | undefined
 
-  const create = (key: string, text: string) =>
-    EditorState.create({
+  /**
+   * A fresh editor state. Its text is the saved version unless it is a draft: the text of a draft, such as one kept
+   * from before a restart, has no saved version in the new history to undo back to.
+   */
+  const create = (key: string, text: string, state: DocumentState) => {
+    const created = EditorState.create({
       doc: text,
       extensions: editorExtensions({
         path: props.path,
@@ -47,15 +51,29 @@ export function Editor(props: EditorProps) {
         onUpdate: (update) => props.views.update(key, update),
       }),
     })
+    return isModified(state) ? created.update({ effects: setSaved(null) }).state : created
+  }
 
   const onUpdate = (key: string, update: ViewUpdate) => {
     if (key !== shown || !update.docChanged) return
     const text = update.state.doc.toString()
     const undone = isSavedVersion(update.state)
     const entry = props.views.get(key)
-    if (entry) entry.synced = text
+    if (!entry) return
+    entry.synced = text
+    entry.pending++
     // After the update: the store's answer may replace the editor state, which an update in progress does not allow.
-    queueMicrotask(() => props.onEdit(key, text, undone))
+    queueMicrotask(() => {
+      try {
+        props.onEdit(key, text, undone)
+      } finally {
+        entry.pending--
+      }
+      // The store may have refused the edit, or held other text meanwhile: take its text now.
+      if (entry.pending === 0 && key === shown && props.views.get(key) === entry) {
+        sync(entry, untrack(() => props.state))
+      }
+    })
   }
 
   /** Keeps the state of the document going off screen. */
@@ -71,7 +89,7 @@ export function Editor(props: EditorProps) {
     let entry = props.views.get(key)
     if (!entry) {
       const text = editorText(state) ?? ""
-      entry = { state: create(key, text), synced: text, status: state.status }
+      entry = { state: create(key, text, state), synced: text, pending: 0, status: state.status }
       props.views.set(key, entry)
     }
 
@@ -85,11 +103,13 @@ export function Editor(props: EditorProps) {
 
   /** Takes new text and the save marks from the document's state. */
   const sync = (entry: ViewEntry, state: DocumentState) => {
-    if (!view) return
+    // While edits are on their way, the store's state is older than the editor's: replacing the text would lose them,
+    // and its save marks would land on the wrong version. The last edit to arrive takes the state then.
+    if (!view || entry.pending > 0) return
     const text = editorText(state)
     if (text !== null && text !== entry.synced) {
       entry.synced = text
-      if (text !== view.state.doc.toString()) replace(text)
+      if (text !== view.state.doc.toString()) replace(text, state)
     }
 
     const current = view.state
@@ -109,11 +129,11 @@ export function Editor(props: EditorProps) {
   }
 
   /** Shows text that did not come from the editor: a fresh state, with the cursor and scrolling kept where they can be. */
-  const replace = (text: string) => {
+  const replace = (text: string, state: DocumentState) => {
     if (!view || shown === undefined) return
     const head = Math.min(view.state.selection.main.head, text.length)
     const scroll = view.scrollSnapshot()
-    const next = create(shown, text)
+    const next = create(shown, text, state)
     view.setState(next.update({ selection: { anchor: head } }).state)
     view.dispatch({ effects: scroll })
   }

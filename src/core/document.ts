@@ -15,7 +15,8 @@ export type DocumentState =
   /** Being read. */
   | { status: "loading" }
   /** Too large to open without asking. */
-  | { status: "large"; size: number }
+  /** Over the size limit: opens only when asked. */
+  | { status: "large" }
   /** Shown but not editable; binary files have no text. */
   | { status: "readonly"; reason: ReadonlyReason | "binary"; text: string | null }
   /** Could not be read, for example because the server is unavailable. */
@@ -43,6 +44,12 @@ export type DocumentState =
 
 export type DocumentStatus = DocumentState["status"]
 
+/**
+ * A draft kept between restarts: the edited text (LF line breaks) and the fingerprint of the file editing started
+ * from, null when unknown, to tell whether that file changed meanwhile.
+ */
+export type SavedDraft = { text: string; hash: string | null }
+
 /** A state with a draft that can be saved. */
 export type Edited = Extract<DocumentState, { status: "modified" | "diverged" }> | MissingDraft
 
@@ -51,9 +58,13 @@ type MissingDraft = Extract<DocumentState, { status: "missing" }> & { draft: str
 export type DocumentEvent =
   /** Reading started: opening, or **Revert** (which drops the draft). Waits for a write in progress: ignored. */
   | { type: "load" }
-  /** The file was read; null when it does not exist. Applies only while loading. */
-  | { type: "loaded"; file: DecodedFile | null }
-  | { type: "tooLarge"; size: number }
+  /**
+   * The file was read; null when it does not exist. Applies only while loading. `draft` is a draft kept from before a
+   * restart: the document opens modified with it, and diverged if the file is no longer the one it started from.
+   */
+  | { type: "loaded"; file: DecodedFile | null; draft?: SavedDraft }
+  /** The file is over the size limit; its exact size is not known. Applies only while loading. */
+  | { type: "tooLarge" }
   /** Reading failed. */
   | { type: "failed"; message: string }
   /**
@@ -82,10 +93,11 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
 
     case "loaded":
       if (state.status !== "loading") return state
+      if (event.draft) return withDraft(event.file, event.draft)
       return event.file ? fromFile(event.file) : { status: "missing", base: null, draft: null }
 
     case "tooLarge":
-      return state.status === "loading" ? { status: "large", size: event.size } : state
+      return state.status === "loading" ? { status: "large" } : state
 
     case "failed":
       return state.status === "loading" ? { status: "error", message: event.message } : state
@@ -168,6 +180,20 @@ function fromFile(file: DecodedFile): DocumentState {
     case "binary":
       return { status: "readonly", reason: "binary", text: null }
   }
+}
+
+/**
+ * A draft kept from before a restart over the file now on disk. As VS Code restores a backup, the document is
+ * modified even when the draft has the file's text. Only the fingerprint of the file the draft started from is kept,
+ * so over a changed file it is diverged with that file unknown.
+ */
+function withDraft(file: DecodedFile | null, draft: SavedDraft): DocumentState {
+  if (!file) return { status: "missing", base: null, draft: draft.text }
+  if (file.kind === "text" && file.hash === draft.hash) {
+    const { text, bom, eol, hash } = file
+    return { status: "modified", disk: { text, bom, eol, hash }, draft: draft.text }
+  }
+  return { status: "diverged", base: null, disk: file, draft: draft.text }
 }
 
 /**

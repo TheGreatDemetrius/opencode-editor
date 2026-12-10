@@ -10,6 +10,8 @@ export type ViewEntry = {
   scroll?: StateEffect<unknown>
   /** The text last sent to or taken from the document store, so the editor tells its own edits from new text. */
   synced: string
+  /** Edits made in the editor and not yet passed to the store: until they are, the store's text is older. */
+  pending: number
   /** The document's status the editor last saw, to tell when a save starts and ends. */
   status: DocumentStatus
 }

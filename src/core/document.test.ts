@@ -46,7 +46,7 @@ describe("loading", () => {
     expect(editorText(missing)).toBeNull()
     expect(transition(missing, type("x"))).toBe(missing)
 
-    expect(run({ status: "loading" }, { type: "tooLarge", size: 3e6 })).toEqual({ status: "large", size: 3e6 })
+    expect(run({ status: "loading" }, { type: "tooLarge" })).toEqual({ status: "large" })
     expect(run({ status: "loading" }, { type: "failed", message: "offline" })).toEqual({
       status: "error",
       message: "offline",
@@ -61,6 +61,41 @@ describe("loading", () => {
   test("revert drops the draft", () => {
     const state = run(loaded("a"), type("b"), { type: "load" }, { type: "loaded", file: file("c") })
     expect(state).toEqual(loaded("c"))
+  })
+})
+
+describe("restoring a draft", () => {
+  const restore = (found: DecodedFile | null, draft: string, hash: string | null) =>
+    run({ status: "loading" }, { type: "loaded", file: found, draft: { text: draft, hash } })
+
+  test("over the file it started from, the document is modified", () => {
+    const base = disk("a", true, "\r\n")
+    expect(restore(file("a", true, "\r\n"), "ab", base.hash)).toEqual({ status: "modified", disk: base, draft: "ab" })
+  })
+
+  test("a draft with the file's own text is still modified, as in VS Code", () => {
+    expect(isModified(restore(file("a"), "a", disk("a").hash))).toBe(true)
+  })
+
+  test("over a file changed since, the document diverges from an unknown base", () => {
+    expect(restore(file("b"), "ab", disk("a").hash)).toEqual({
+      status: "diverged",
+      base: null,
+      disk: file("b"),
+      draft: "ab",
+    })
+    expect(restore({ kind: "binary" }, "ab", disk("a").hash)).toMatchObject({ status: "diverged", draft: "ab" })
+    expect(restore(file("a"), "ab", null)).toMatchObject({ status: "diverged", base: null })
+  })
+
+  test("over a deleted file, saving creates it again", () => {
+    const missing = restore(null, "ab", disk("a").hash)
+    expect(missing).toEqual({ status: "missing", base: null, draft: "ab" })
+    expect(transition(missing, save)).toMatchObject({ status: "saving", writing: { text: "ab", bom: false } })
+  })
+
+  test("undo cannot drop a restored draft whose base is unknown", () => {
+    expect(isModified(transition(restore(file("b"), "ab", null), undo("b")))).toBe(true)
   })
 })
 
