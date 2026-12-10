@@ -5,6 +5,9 @@ import { encodeFile } from "../core/text"
 import type { Drafts } from "./drafts"
 import type { FileAccess, FileTarget } from "./files"
 
+/** The answer to a conflict on save; undefined when it is dismissed, which cancels the save. */
+export type ConflictChoice = "overwrite" | "revert" | undefined
+
 /**
  * Opens, saves and reverts documents: the document store, with the reads and writes that drive it, and the drafts
  * kept between restarts. Its `state` is reactive, for the interface.
@@ -17,6 +20,8 @@ export class Documents {
   readonly #targets = new Map<string, FileTarget>()
   /** Documents the user chose to open although they are large. */
   readonly #large = new Set<string>()
+  /** Documents with a save under way, from the check of the disk to the end of the write. */
+  readonly #saves = new Set<string>()
   readonly #signals = new Map<string, Signal<DocumentState | undefined>>()
 
   readonly #revertFailed: (target: FileTarget, message: string) => void
@@ -80,21 +85,20 @@ export class Documents {
     return this.#store.dispatch(key, { type: "edit", text, undone })
   }
 
-  /** Writes a document's unsaved changes. */
-  async save(key: string): Promise<void> {
+  /**
+   * Writes a document's unsaved changes. The file is read first: when it changed since editing started, `ask` says
+   * whether to overwrite it or to take it in place of the changes.
+   */
+  async save(key: string, ask: (target: FileTarget) => Promise<ConflictChoice>): Promise<void> {
     const target = this.#targets.get(key)
     const state = this.#store.get(key)
-    if (!target || !state || !isModified(state) || state.status === "saving") return
+    if (!target || !state || !isModified(state) || state.status === "saving" || this.#saves.has(key)) return
 
-    const saving = this.#store.dispatch(key, { type: "save", eol: this.#files.lineEnding(target) })
-    if (saving?.status !== "saving") return
-
-    const { text, bom, eol } = saving.writing
+    this.#saves.add(key)
     try {
-      await this.#files.write(target, encodeFile(text, bom, eol))
-      this.#store.dispatch(key, { type: "saved" })
-    } catch (error) {
-      this.#store.dispatch(key, { type: "saveFailed", message: this.#files.message(error) })
+      await this.#save(target, ask)
+    } finally {
+      this.#saves.delete(key)
     }
   }
 
@@ -105,7 +109,8 @@ export class Documents {
   async revert(key: string, confirm: () => Promise<boolean>): Promise<void> {
     const target = this.#targets.get(key)
     const state = this.#store.get(key)
-    if (!target || !state || state.status === "saving") return
+    // A save under way decides about the disk itself; another read would drop its check.
+    if (!target || !state || state.status === "saving" || this.#saves.has(key)) return
     if (isModified(state) && !(await confirm())) return
 
     const current = this.#store.get(key)
@@ -139,6 +144,44 @@ export class Documents {
   /** Listens to every change of a document, and to its removal (undefined). */
   subscribe(listener: (key: string, state: DocumentState | undefined) => void): () => void {
     return this.#store.subscribe(listener)
+  }
+
+  async #save(target: FileTarget, ask: (target: FileTarget) => Promise<ConflictChoice>) {
+    const { key } = target
+    const read = this.#store.startRead(key)
+    if (read === undefined) return
+
+    // Read whole whatever its size: it is compared by its bytes.
+    const event = await this.#files.read(target, true)
+    if (event.type !== "loaded") {
+      const message = event.type === "failed" ? event.message : this.#files.message(undefined)
+      if (this.#startWrite(target)) this.#store.dispatch(key, { type: "saveFailed", message })
+      return
+    }
+    this.#store.resolve(key, read, { type: "diskChanged", file: event.file })
+
+    if (this.#store.get(key)?.status === "diverged") {
+      const choice = await ask(target)
+      if (choice === "revert") this.#store.dispatch(key, { type: "discard" })
+      if (choice !== "overwrite") return
+    }
+
+    const writing = this.#startWrite(target)
+    if (!writing) return
+
+    const { text, bom, eol } = writing
+    try {
+      await this.#files.write(target, encodeFile(text, bom, eol))
+      this.#store.dispatch(key, { type: "saved" })
+    } catch (error) {
+      this.#store.dispatch(key, { type: "saveFailed", message: this.#files.message(error) })
+    }
+  }
+
+  /** Marks a document as being written and returns what to write; undefined when it has no unsaved changes. */
+  #startWrite(target: FileTarget) {
+    const state = this.#store.dispatch(target.key, { type: "save", eol: this.#files.lineEnding(target) })
+    return state?.status === "saving" ? state.writing : undefined
   }
 
   /** Reads a document to open it, with its stored draft. */

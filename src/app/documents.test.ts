@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ReadEvent } from "../core/store"
 import { decodeFile } from "../core/text"
-import { Documents } from "./documents"
+import { Documents, type ConflictChoice } from "./documents"
 import type { Drafts } from "./drafts"
 import type { FileAccess } from "./files"
 
@@ -61,5 +61,81 @@ describe("reverting a deleted file", () => {
     const { discarded, key, revert } = await setup()
     expect(await revert({ type: "tooLarge" })).toEqual({ status: "large" })
     expect(discarded).toEqual([key])
+  })
+})
+
+describe("saving", () => {
+  async function edited(draft?: { text: string; hash: string }) {
+    const disk = { read: found("a") }
+    const writes: string[] = []
+    const files = {
+      read: async () => disk.read,
+      write: async (_: unknown, bytes: Uint8Array) => void writes.push(new TextDecoder().decode(bytes)),
+      lineEnding: () => "\n",
+    } as unknown as FileAccess
+    const drafts = { changed() {}, edited() {}, take: () => draft, discard() {} } as unknown as Drafts
+    const documents = new Documents(files, drafts, () => {})
+    const target = documents.locate("local", "/work", "a.ts")!
+    documents.open(target)
+    await Bun.sleep(0)
+    if (!draft) documents.edit(target.key, "ab", false, "s1")
+
+    let asked = 0
+    const save = async (choice?: ConflictChoice) => {
+      await documents.save(target.key, async () => (asked++, choice))
+      return documents.current(target.key)
+    }
+    return { disk, writes, save, asked: () => asked }
+  }
+
+  test("writes without asking while the file is as editing started", async () => {
+    const { writes, save, asked } = await edited()
+    expect(await save()).toMatchObject({ status: "clean", disk: { text: "ab" } })
+    expect(writes).toEqual(["ab"])
+    expect(asked()).toBe(0)
+  })
+
+  test("a dismissed conflict writes nothing and keeps the edits", async () => {
+    const { disk, writes, save, asked } = await edited()
+    disk.read = found("c")
+    expect(await save()).toMatchObject({ status: "diverged", draft: "ab" })
+    expect(writes).toEqual([])
+    expect(asked()).toBe(1)
+  })
+
+  test("Overwrite writes the edits over the changed file", async () => {
+    const { disk, writes, save } = await edited()
+    disk.read = found("c")
+    expect(await save("overwrite")).toMatchObject({ status: "clean", disk: { text: "ab" } })
+    expect(writes).toEqual(["ab"])
+  })
+
+  test("Revert takes the changed file", async () => {
+    const { disk, writes, save } = await edited()
+    disk.read = found("c")
+    expect(await save("revert")).toMatchObject({ status: "clean", disk: { text: "c" } })
+    expect(writes).toEqual([])
+  })
+
+  test("asks for a restored draft of a file changed meanwhile", async () => {
+    const { writes, save, asked } = await edited({ text: "mine", hash: "old" })
+    await save()
+    expect(asked()).toBe(1)
+    expect(writes).toEqual([])
+  })
+
+  test("creates a deleted file without asking", async () => {
+    const { disk, writes, save, asked } = await edited()
+    disk.read = gone
+    await save()
+    expect(writes).toEqual(["ab"])
+    expect(asked()).toBe(0)
+  })
+
+  test("writes nothing when the file cannot be read", async () => {
+    const { disk, writes, save } = await edited()
+    disk.read = { type: "failed", message: "offline" }
+    expect(await save()).toMatchObject({ status: "modified", draft: "ab", error: "offline" })
+    expect(writes).toEqual([])
   })
 })

@@ -18,7 +18,6 @@ Read it before changing behavior. The order of work and its status are in [docs/
 | Repository | Local path | Used for |
 | --- | --- | --- |
 | [anomalyco/opencode](https://github.com/anomalyco/opencode) (branch `dev`) | `../opencode` | The host app and its plugin GUI API |
-| [notepad-plus-plus](https://github.com/notepad-plus-plus/notepad-plus-plus) | `../notepad-plus-plus` | notepad++ |
 | [microsoft/vscode](https://github.com/microsoft/vscode) | `../vscode` | Document behavior: unsaved changes, hot exit, conflicts, line endings |
 
 ## Architecture

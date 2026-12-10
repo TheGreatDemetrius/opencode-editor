@@ -40,6 +40,10 @@ export const en = {
   "revert.confirm": "Revert",
   "revert.failed": "Couldn't revert {{name}}",
 
+  "conflict.title": "The file on disk is newer than your changes.",
+  "conflict.description": "Overwrite {{name}} with your changes, or revert to the file on disk and lose them.",
+  "conflict.overwrite": "Overwrite",
+
   "error.outside": "This file is outside the workspace.",
   "error.server": "The server is unavailable.",
   "error.unknown": "Unknown error",

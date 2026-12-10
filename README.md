@@ -2,9 +2,6 @@
 
 A plugin for OpenCode Desktop: quick edits to workspace files while working with an agent.
 
-**Status:** early scaffold. The **Edit file** command is registered, but the editor is not implemented yet. The
-planned behavior is described in [docs/SPEC.md](docs/SPEC.md) (in Russian).
-
 ## Install from source
 
 ```bash

@@ -5,10 +5,11 @@ import { workspacePath } from "../core/paths"
 import { fileName, fileTabId, START_TAB, tabPath } from "../core/tabs"
 import type { definition } from "../definition"
 import type { EditorModel } from "../ui/model"
+import { ConflictDialog } from "../ui/conflict-dialog"
 import { PanelView } from "../ui/panel-view"
 import { TabLabel } from "../ui/tab-label"
 import { ViewCache } from "../ui/view-cache"
-import { Documents } from "./documents"
+import { Documents, type ConflictChoice } from "./documents"
 import { Drafts } from "./drafts"
 import { FileAccess, type FileTarget } from "./files"
 import { restoreTabs } from "./restore"
@@ -87,6 +88,21 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
       danger: true,
     })
 
+  const askConflict = (target: FileTarget) =>
+    new Promise<ConflictChoice>((resolve) => {
+      ctx.dialogs.open((dialog) => (
+        <ConflictDialog
+          name={fileName(target.path)}
+          done={(choice) => {
+            resolve(choice)
+            dialog.close()
+          }}
+        />
+      ))
+    })
+
+  const save = (key: string) => void documents.save(key, askConflict)
+
   const model: EditorModel = {
     target,
     state: (key) => documents.state(key),
@@ -108,7 +124,7 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
         ctx.layout.open(panelKey(fileTabId(target.path)), session)
       }
     },
-    save: (key) => void documents.save(key),
+    save,
     revert: (target) => void documents.revert(target.key, () => confirmRevert(target)),
     openLarge: (key) => documents.openLarge(key),
     retry: (key) => documents.retry(key),
@@ -233,6 +249,6 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
       }
     },
     shown,
-    save: (key) => void documents.save(key),
+    save,
   }
 }
