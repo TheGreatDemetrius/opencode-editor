@@ -13,6 +13,7 @@ import { Documents, type ConflictChoice } from "./documents"
 import { Drafts } from "./drafts"
 import { FileAccess, type FileTarget } from "./files"
 import { restoreTabs } from "./restore"
+import { FileWatcher } from "./watch"
 
 /** Every tab of the panel shares one render, so the editor and the tree stay mounted across tabs. */
 const GROUP = "editor"
@@ -47,6 +48,8 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
   documents.subscribe((key, state) => {
     if (!state) views.delete(key)
   })
+  // Keeps open documents in step with their files on disk.
+  new FileWatcher(ctx, documents)
 
   const [shown, setShown] = createSignal<string>()
   const [mobileFiles, setMobileFiles] = createSignal<Readonly<Record<string, string>>>({})

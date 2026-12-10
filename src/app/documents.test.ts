@@ -139,3 +139,129 @@ describe("saving", () => {
     expect(writes).toEqual([])
   })
 })
+
+describe("saving in order", () => {
+  /** A document edited to "ab" over the file "a", whose next write waits until released. */
+  async function edited() {
+    const disk = { read: found("a") }
+    const writes: string[] = []
+    let gate: Promise<void> | undefined
+    let release!: () => void
+    const files = {
+      read: async () => disk.read,
+      write: async (_: unknown, bytes: Uint8Array) => {
+        const text = new TextDecoder().decode(bytes)
+        writes.push(text)
+        disk.read = found(text)
+        const wait = gate
+        gate = undefined
+        if (wait) await wait
+      },
+      lineEnding: () => "\n",
+    } as unknown as FileAccess
+    const drafts = { changed() {}, edited() {}, take: () => undefined, discard() {} } as unknown as Drafts
+    const documents = new Documents(files, drafts, () => {})
+    const target = documents.locate("local", "/work", "a.ts")!
+
+    documents.open(target)
+    await Bun.sleep(0)
+    documents.edit(target.key, "ab", false, "s1")
+
+    const hold = () => {
+      gate = new Promise<void>((resolve) => (release = resolve))
+    }
+    const save = () => documents.save(target.key, async () => undefined)
+    return { documents, key: target.key, writes, hold, release: () => release(), save }
+  }
+
+  test("a save asked while one runs waits and writes the latest text", async () => {
+    const { documents, key, writes, hold, release, save } = await edited()
+    hold()
+    const first = save()
+    await Bun.sleep(0)
+    expect(writes).toEqual(["ab"])
+
+    documents.edit(key, "abc", false, "s1")
+    const second = save()
+    release()
+    await Promise.all([first, second])
+
+    expect(writes).toEqual(["ab", "abc"])
+    expect(documents.current(key)).toMatchObject({ status: "clean", disk: { text: "abc" } })
+  })
+
+  test("only the last save that waits runs", async () => {
+    const { documents, key, writes, hold, release, save } = await edited()
+    hold()
+    const first = save()
+    await Bun.sleep(0)
+
+    documents.edit(key, "abc", false, "s1")
+    const dropped = save()
+    documents.edit(key, "abcd", false, "s1")
+    const last = save()
+    // The dropped save will never run, so it does not wait for the write.
+    await dropped
+
+    release()
+    await Promise.all([first, last])
+
+    expect(writes).toEqual(["ab", "abcd"])
+    expect(documents.current(key)).toMatchObject({ status: "clean", disk: { text: "abcd" } })
+  })
+})
+
+describe("changes on disk", () => {
+  async function opened(text: string) {
+    const disk = { read: found(text) }
+    const files = { read: async () => disk.read } as unknown as FileAccess
+    const drafts = { changed() {}, edited() {}, take: () => undefined, discard() {} } as unknown as Drafts
+    const documents = new Documents(files, drafts, () => {})
+    const target = documents.locate("local", "/work", "a.ts")!
+
+    documents.open(target)
+    await Bun.sleep(0)
+    return {
+      documents,
+      key: target.key,
+      disk,
+      refresh: async (read: ReadEvent) => {
+        disk.read = read
+        await documents.refresh(target)
+        return documents.current(target.key)
+      },
+    }
+  }
+
+  test("a document without edits follows the file", async () => {
+    const { refresh } = await opened("a")
+    expect(await refresh(found("b"))).toMatchObject({ status: "clean", disk: { text: "b" } })
+  })
+
+  test("a document with edits keeps them, over the file, until Save asks", async () => {
+    const { documents, key, refresh } = await opened("a")
+    documents.edit(key, "ab", false, "s1")
+    expect(await refresh(found("c"))).toMatchObject({ status: "diverged", draft: "ab", disk: { text: "c" } })
+  })
+
+  test("a deleted file keeps its last text and its edits", async () => {
+    const { documents, key, refresh } = await opened("a")
+    documents.edit(key, "ab", false, "s1")
+    expect(await refresh(gone)).toMatchObject({ status: "missing", base: { text: "a" }, draft: "ab" })
+  })
+
+  test("a file that came back is read again", async () => {
+    const { documents, key, refresh } = await opened("a")
+    documents.edit(key, "ab", false, "s1")
+    await refresh(gone)
+    expect(await refresh(found("c"))).toMatchObject({ status: "diverged", draft: "ab", disk: { text: "c" } })
+  })
+
+  test("a failed read changes nothing", async () => {
+    const { refresh } = await opened("a")
+    expect(await refresh({ type: "failed", message: "offline" })).toMatchObject({
+      status: "clean",
+      disk: { text: "a" },
+    })
+  })
+})

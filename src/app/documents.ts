@@ -1,5 +1,6 @@
 import { createSignal, type Signal } from "solid-js"
 import { editorText, isModified, type DocumentState } from "../core/document"
+import { Sequentializer } from "../core/sequentializer"
 import { DocumentStore } from "../core/store"
 import { encodeFile } from "../core/text"
 import type { Drafts } from "./drafts"
@@ -20,8 +21,8 @@ export class Documents {
   readonly #targets = new Map<string, FileTarget>()
   /** Documents the user chose to open although they are large. */
   readonly #large = new Set<string>()
-  /** Documents with a save under way, from the check of the disk to the end of the write. */
-  readonly #saves = new Set<string>()
+  /** The writes of each document, one at a time, with at most one waiting. */
+  readonly #writes = new Map<string, Sequentializer>()
   readonly #signals = new Map<string, Signal<DocumentState | undefined>>()
 
   readonly #revertFailed: (target: FileTarget, message: string) => void
@@ -57,6 +58,11 @@ export class Documents {
     return this.#store.get(key)
   }
 
+  /** A document's file, for reading and writing it; undefined once the document is forgotten. */
+  target(key: string): FileTarget | undefined {
+    return this.#targets.get(key)
+  }
+
   /** Loads a document unless it is open already, with its draft kept from before a restart, if any. */
   open(target: FileTarget): void {
     if (!this.#store.get(target.key)) void this.#load(target)
@@ -87,19 +93,37 @@ export class Documents {
 
   /**
    * Writes a document's unsaved changes. The file is read first: when it changed since editing started, `ask` says
-   * whether to overwrite it or to take it in place of the changes.
+   * whether to overwrite it or to take it in place of the changes. A save asked for while another runs waits for it,
+   * and only the last such save waits, as in VS Code.
    */
   async save(key: string, ask: (target: FileTarget) => Promise<ConflictChoice>): Promise<void> {
     const target = this.#targets.get(key)
     const state = this.#store.get(key)
-    if (!target || !state || !isModified(state) || state.status === "saving" || this.#saves.has(key)) return
+    if (!target || !state || !isModified(state)) return
 
-    this.#saves.add(key)
-    try {
-      await this.#save(target, ask)
-    } finally {
-      this.#saves.delete(key)
-    }
+    await this.#queue(key).run(async () => {
+      // An earlier save may have written the text meanwhile: then there is nothing left to save.
+      const current = this.#store.get(key)
+      if (current && isModified(current)) await this.#save(target, ask)
+    })
+  }
+
+  /**
+   * Reads a file again after it changed on disk, without asking. A document without edits follows the file; edits
+   * stay, over the file now on disk, and a missing file leaves its last text.
+   */
+  async refresh(target: FileTarget): Promise<void> {
+    const state = this.#store.get(target.key)
+    // A save reads the disk itself before writing, and a load applies its own result.
+    if (!state || state.status === "loading" || state.status === "saving") return
+
+    const read = this.#store.startRead(target.key)
+    if (read === undefined) return
+    const event = await this.#files.read(target, this.#large.has(target.key))
+    // A failed read changes nothing: the next change on disk reads again.
+    if (event.type !== "loaded") return
+
+    this.#store.resolve(target.key, read, { type: "diskChanged", file: event.file })
   }
 
   /**
@@ -109,8 +133,9 @@ export class Documents {
   async revert(key: string, confirm: () => Promise<boolean>): Promise<void> {
     const target = this.#targets.get(key)
     const state = this.#store.get(key)
-    // A save under way decides about the disk itself; another read would drop its check.
-    if (!target || !state || state.status === "saving" || this.#saves.has(key)) return
+    // A save under way decides about the disk itself, and a waiting one would write after the read: another read
+    // would drop the save's check.
+    if (!target || !state || this.#writes.get(key)?.busy()) return
     if (isModified(state) && !(await confirm())) return
 
     const current = this.#store.get(key)
@@ -139,11 +164,22 @@ export class Documents {
     this.#store.delete(key)
     this.#targets.delete(key)
     this.#large.delete(key)
+    this.#writes.delete(key)
   }
 
   /** Listens to every change of a document, and to its removal (undefined). */
   subscribe(listener: (key: string, state: DocumentState | undefined) => void): () => void {
     return this.#store.subscribe(listener)
+  }
+
+  /** The write queue of a document, which runs its writes one at a time. */
+  #queue(key: string): Sequentializer {
+    let queue = this.#writes.get(key)
+    if (!queue) {
+      queue = new Sequentializer()
+      this.#writes.set(key, queue)
+    }
+    return queue
   }
 
   async #save(target: FileTarget, ask: (target: FileTarget) => Promise<ConflictChoice>) {
