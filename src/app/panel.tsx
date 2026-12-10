@@ -43,8 +43,8 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
 
   const [shown, setShown] = createSignal<string>()
   const [mobileFiles, setMobileFiles] = createSignal<Readonly<Record<string, string>>>({})
-  /** The tab last selected in each session, which the **Edit file** command shows again. */
-  const focused = new Map<string, string>()
+  /** Sessions whose narrow layout shows the tree over their file. */
+  const [mobileTrees, setMobileTrees] = createSignal<ReadonlySet<string>>(new Set())
 
   const panelKey = (id: string) => `${ctx.id}:${id}`
 
@@ -57,6 +57,15 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     const path = tabPath(id)
     return path === undefined ? undefined : documents.locate(session.server.id, session.directory, path)
   }
+
+  const setMobileTree = (session: SessionRef, open: boolean) =>
+    setMobileTrees((sessions) => {
+      if (sessions.has(session.key) === open) return sessions
+      const next = new Set(sessions)
+      if (open) next.add(session.key)
+      else next.delete(session.key)
+      return next
+    })
 
   const setMobileFile = (session: SessionRef, path: string | undefined) =>
     setMobileFiles((files) => {
@@ -100,6 +109,8 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     shown: (key) => setShown(key),
     mobileFile: (session) => mobileFiles()[session.key],
     setMobileFile,
+    mobileTree: (session) => mobileTrees().has(session.key),
+    setMobileTree,
     views,
   }
 
@@ -171,15 +182,11 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     render: (props) => (
       <PanelView tab={() => props.tab} session={() => props.session} screen={props.screen} model={model} />
     ),
-    focus(input) {
-      focused.set(input.session.key, input.tab.id)
-    },
     enter() {
       views.focus()
     },
     close(input) {
       const closed = target(input.session, input.tab.id)
-      if (focused.get(input.session.key) === input.tab.id) focused.delete(input.session.key)
       if (!closed) return
       if (model.mobileFile(input.session) === closed.path) setMobileFile(input.session, undefined)
 
@@ -210,11 +217,14 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     open() {
       const session = ctx.sessions.current()
       if (!session) return
-      const stored = ctx.layout.stored(session)
-      const last = focused.get(session.key)
-      const file = last !== undefined && stored.includes(last) ? last : stored.find((id) => tabPath(id) !== undefined)
-      // Without a file, the start tab shows the tree; the first file picked takes its place.
-      ctx.layout.open(panelKey(file ?? START_TAB), session, { tab: file ? "open" : "preview" })
+      // Always a file to choose: the start tab shows the tree, and the file picked takes its place. Open file tabs
+      // stay, the preview tab included; the narrow layout shows the tree over its file.
+      if (ctx.layout.narrow()) {
+        setMobileTree(session, true)
+        ctx.layout.open(panelKey(START_TAB), session, { tab: "preview" })
+      } else {
+        ctx.layout.open(panelKey(START_TAB), session, { tab: "select" })
+      }
     },
     shown,
     save: (key) => void documents.save(key),

@@ -1,5 +1,5 @@
 import { usePanel, usePlugin, type MountedSession, type PanelTab, type SessionScreen } from "@opencode/plugin/gui"
-import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, onCleanup, Show, type JSX } from "solid-js"
 import type { FileTarget } from "../app/files"
 import { fileTabId } from "../core/tabs"
 import type { definition } from "../definition"
@@ -30,7 +30,8 @@ export function PanelView(props: PanelViewProps) {
   const ctx = usePlugin<typeof definition>()
   const panel = usePanel()
   const mobile = () => panel.placement() === "mobile"
-  const [treeOpen, setTreeOpen] = createSignal(false)
+  const treeOpen = () => props.model.mobileTree(props.session())
+  const setTreeOpen = (open: boolean) => props.model.setMobileTree(props.session(), open)
 
   const target = createMemo<FileTarget | undefined>(
     () => {

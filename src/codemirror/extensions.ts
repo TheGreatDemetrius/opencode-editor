@@ -1,11 +1,18 @@
 import { defaultKeymap, historyKeymap, indentLess, indentMore } from "@codemirror/commands"
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language"
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
-import { Compartment, countColumn, EditorSelection, EditorState, type Extension } from "@codemirror/state"
 import {
+  Compartment,
+  countColumn,
+  EditorSelection,
+  EditorState,
+  RangeSetBuilder,
+  type Extension,
+} from "@codemirror/state"
+import {
+  Decoration,
   drawSelection,
   EditorView,
-  highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
@@ -29,6 +36,24 @@ export type EditorOptions = {
   onUpdate: (update: ViewUpdate) => void
 }
 
+const activeLineMark = Decoration.line({ class: "cm-activeLine" })
+
+/**
+ * Highlights the line of each cursor, as `highlightActiveLine` does, but only while that cursor selects nothing, as
+ * VS Code does. The selection is drawn under the text, so the line's background would hide a selection within it.
+ */
+const activeLine = EditorView.decorations.compute(["selection"], (state) => {
+  const builder = new RangeSetBuilder<Decoration>()
+  let last = -1
+  for (const range of state.selection.ranges) {
+    if (!range.empty) continue
+    const line = state.doc.lineAt(range.head)
+    if (line.from > last) builder.add(line.from, line.from, activeLineMark)
+    last = line.from
+  }
+  return builder.finish()
+})
+
 const readOnly = new Compartment()
 const appearance = new Compartment()
 
@@ -38,7 +63,7 @@ export function editorExtensions(options: EditorOptions): Extension {
     versionedHistory(),
     lineNumbers(),
     highlightActiveLineGutter(),
-    highlightActiveLine(),
+    activeLine,
     drawSelection(),
     bracketMatching(),
     indentOnInput(),

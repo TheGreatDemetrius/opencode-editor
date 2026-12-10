@@ -24,5 +24,8 @@ export interface EditorModel {
   /** The file the narrow layout shows in a session; undefined while it shows the tree. Reactive. */
   mobileFile(session: MountedSession): string | undefined
   setMobileFile(session: MountedSession, path: string | undefined): void
+  /** Whether the narrow layout shows the tree over the session's file. Reactive. */
+  mobileTree(session: MountedSession): boolean
+  setMobileTree(session: MountedSession, open: boolean): void
   views: ViewCache
 }

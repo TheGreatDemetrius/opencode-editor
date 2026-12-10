@@ -102,6 +102,11 @@ export class Documents {
     if (!target || !state || state.status === "saving") return
     if (isModified(state) && !(await confirm())) return
 
+    // A deleted file has nothing to read: as in VS Code, the edits go and the file's last text stays.
+    if (this.#store.get(target.key)?.status === "missing") {
+      this.#store.dispatch(target.key, { type: "discard" })
+      return
+    }
     void this.#load(target, false)
   }
 

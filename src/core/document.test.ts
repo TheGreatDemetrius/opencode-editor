@@ -231,6 +231,13 @@ describe("changes on disk", () => {
     expect(editorText(missing)).toBe("b")
   })
 
+  test("discarding the edits of a deleted file shows its last text, as Revert in VS Code", () => {
+    const missing = run(loaded("a"), type("b"), { type: "diskChanged", file: null }, { type: "discard" })
+    expect(missing).toEqual({ status: "missing", base: disk("a"), draft: null })
+    expect(editorText(missing)).toBe("a")
+    expect(isModified(missing)).toBe(false)
+  })
+
   test("a file that comes back is compared with the base", () => {
     const missing = run(loaded("a"), type("b"), { type: "diskChanged", file: null })
     expect(transition(missing, { type: "diskChanged", file: file("a") })).toMatchObject({ status: "modified" })
