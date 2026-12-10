@@ -19,7 +19,7 @@ export function documentKey(server: string, root: string, path: string): string 
 }
 
 /** An event that carries the result of a read from disk. */
-export type ReadEvent = Extract<DocumentEvent, { type: "loaded" | "tooLarge" | "failed" | "diskChanged" }>
+export type ReadEvent = Extract<DocumentEvent, { type: "loaded" | "tooLarge" | "failed" | "diskChanged" | "reverted" }>
 
 export type DocumentListener = (key: string, state: DocumentState | undefined) => void
 
@@ -65,7 +65,7 @@ export class DocumentStore {
   }
 
   /**
-   * Starts loading a document found by `locate`, creating it if needed (also **Revert**, which drops the draft).
+   * Starts loading a document found by `locate`, creating it if needed.
    * Returns the read number to pass to `resolve` with the result; results of earlier loads are dropped from now on.
    * Undefined while the document is being written: a read could see the file as before the write, so load again
    * once the write ends, as VS Code does.
@@ -82,7 +82,7 @@ export class DocumentStore {
   }
 
   /**
-   * Numbers a read of the file on disk, such as one after a change was seen, before it starts. Undefined for a
+   * Numbers a read of an open document, such as one for **Revert** or after a change on disk, before it starts. Undefined for a
    * document that does not exist: there is nothing to apply the result to.
    */
   startRead(key: string): number | undefined {
@@ -93,7 +93,7 @@ export class DocumentStore {
 
   /**
    * Applies the result of a read numbered by `load` or `startRead`. A load result applies only to the latest load;
-   * a change on disk only if no later read was applied, so an older content never replaces a newer one.
+   * a revert or a change on disk only if no later read was applied, so an older content never replaces a newer one.
    */
   resolve(key: string, read: number, event: ReadEvent): DocumentState | undefined {
     const reads = this.#reads.get(key)
@@ -101,8 +101,8 @@ export class DocumentStore {
     if (!reads || !state || read <= reads.applied) return state
 
     if (state.status === "loading") {
-      if (event.type === "diskChanged" || read !== reads.loading) return state
-    } else if (event.type !== "diskChanged") {
+      if (event.type === "diskChanged" || event.type === "reverted" || read !== reads.loading) return state
+    } else if (event.type !== "diskChanged" && event.type !== "reverted") {
       return state
     }
 

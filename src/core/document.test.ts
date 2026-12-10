@@ -59,8 +59,24 @@ describe("loading", () => {
   })
 
   test("revert drops the draft", () => {
-    const state = run(loaded("a"), type("b"), { type: "load" }, { type: "loaded", file: file("c") })
+    const state = run(loaded("a"), type("b"), { type: "reverted", file: file("c"), text: "b" })
     expect(state).toEqual(loaded("c"))
+  })
+
+  test("revert of a file found gone keeps its last text", () => {
+    const gone = { status: "missing" as const, base: disk("a"), draft: null }
+    const revert: DocumentEvent = { type: "reverted", file: null, text: "b" }
+
+    expect(run(loaded("a"), type("b"), revert)).toEqual(gone)
+    expect(run(gone, type("b"), revert)).toEqual(gone)
+    // The text seen last, not the one editing started from.
+    const diverged = run(loaded("a"), type("b"), { type: "diskChanged", file: file("c") })
+    expect(run(diverged, revert)).toEqual({ ...gone, base: disk("c") })
+  })
+
+  test("revert keeps text typed while the file was read", () => {
+    const state = run(loaded("a"), type("bc"))
+    expect(transition(state, { type: "reverted", file: file("d"), text: "b" })).toBe(state)
   })
 })
 

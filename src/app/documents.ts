@@ -1,5 +1,5 @@
 import { createSignal, type Signal } from "solid-js"
-import { isModified, type DocumentState } from "../core/document"
+import { editorText, isModified, type DocumentState } from "../core/document"
 import { DocumentStore } from "../core/store"
 import { encodeFile } from "../core/text"
 import type { Drafts } from "./drafts"
@@ -19,7 +19,10 @@ export class Documents {
   readonly #large = new Set<string>()
   readonly #signals = new Map<string, Signal<DocumentState | undefined>>()
 
-  constructor(files: FileAccess, drafts: Drafts) {
+  readonly #revertFailed: (target: FileTarget, message: string) => void
+
+  constructor(files: FileAccess, drafts: Drafts, revertFailed: (target: FileTarget, message: string) => void) {
+    this.#revertFailed = revertFailed
     this.#files = files
     this.#drafts = drafts
     this.#store.subscribe((key, state) => {
@@ -51,7 +54,7 @@ export class Documents {
 
   /** Loads a document unless it is open already, with its draft kept from before a restart, if any. */
   open(target: FileTarget): void {
-    if (!this.#store.get(target.key)) void this.#load(target, true)
+    if (!this.#store.get(target.key)) void this.#load(target)
   }
 
   /** Opens a document that waits because it is large. */
@@ -59,13 +62,13 @@ export class Documents {
     const target = this.#targets.get(key)
     if (!target) return
     this.#large.add(key)
-    void this.#load(target, true)
+    void this.#load(target)
   }
 
   /** Reads a document again after reading it failed. */
   retry(key: string): void {
     const target = this.#targets.get(key)
-    if (target && this.#store.get(key)?.status === "error") void this.#load(target, true)
+    if (target && this.#store.get(key)?.status === "error") void this.#load(target)
   }
 
   /**
@@ -95,19 +98,29 @@ export class Documents {
     }
   }
 
-  /** Drops a document's unsaved changes and reads it again. `confirm` asks first when there are any. */
+  /**
+   * Reads a document again and drops its unsaved changes. `confirm` asks first when there are any. They stay until
+   * the file is read, so a failed read loses nothing.
+   */
   async revert(key: string, confirm: () => Promise<boolean>): Promise<void> {
     const target = this.#targets.get(key)
     const state = this.#store.get(key)
     if (!target || !state || state.status === "saving") return
     if (isModified(state) && !(await confirm())) return
 
-    // A deleted file has nothing to read: as in VS Code, the edits go and the file's last text stays.
-    if (this.#store.get(target.key)?.status === "missing") {
-      this.#store.dispatch(target.key, { type: "discard" })
-      return
-    }
-    void this.#load(target, false)
+    const current = this.#store.get(key)
+    const read = this.#store.startRead(key)
+    if (!current || read === undefined) return
+
+    const text = editorText(current)
+    const event = await this.#files.read(target, this.#large.has(key))
+    if (event.type === "failed") this.#revertFailed(target, event.message)
+    if (event.type !== "loaded" && event.type !== "tooLarge") return
+
+    const file = event.type === "loaded" ? event.file : "large"
+    const reverted = this.#store.resolve(key, read, { type: "reverted", file, text })
+    // A large document keeps its stored draft otherwise, as one that is not read yet does.
+    if (reverted?.status === "large") this.#drafts.discard(key)
   }
 
   /**
@@ -128,16 +141,15 @@ export class Documents {
     return this.#store.subscribe(listener)
   }
 
-  /** Reads a document. `restore` opens it with its stored draft; without it (**Revert**) the stored draft goes. */
-  async #load(target: FileTarget, restore: boolean) {
+  /** Reads a document to open it, with its stored draft. */
+  async #load(target: FileTarget) {
     this.#targets.set(target.key, target)
     const read = this.#store.load(target)
     if (read === undefined) return
-    if (!restore) this.#drafts.discard(target.key)
 
     const event = await this.#files.read(target, this.#large.has(target.key))
     // Taken once the file is read: a draft stored meanwhile is newer.
-    const draft = restore && event.type === "loaded" ? this.#drafts.take(target.key) : undefined
+    const draft = event.type === "loaded" ? this.#drafts.take(target.key) : undefined
     this.#store.resolve(target.key, read, draft && event.type === "loaded" ? { ...event, draft } : event)
   }
 }

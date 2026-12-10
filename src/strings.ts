@@ -38,6 +38,7 @@ export const en = {
   "revert.title": "Revert unsaved changes?",
   "revert.description": "Your changes to {{name}} will be lost.",
   "revert.confirm": "Revert",
+  "revert.failed": "Couldn't revert {{name}}",
 
   "error.outside": "This file is outside the workspace.",
   "error.server": "The server is unavailable.",

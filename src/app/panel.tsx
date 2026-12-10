@@ -18,7 +18,7 @@ const GROUP = "editor"
 
 /** What the commands need of the panel. */
 export type EditorPanel = {
-  /** Shows the editor of the current session: its last file, or the tree while no file is open. */
+  /** Shows the tree of the current session, to pick a file; open file tabs stay. */
   open(): void
   /** The document on screen. Reactive. */
   shown(): string | undefined
@@ -35,7 +35,13 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
   )
   // Drafts waiting for the delay are written when the plugin goes away, so a reload keeps them.
   ctx.signal.addEventListener("abort", () => drafts.flush())
-  const documents = new Documents(new FileAccess(ctx), drafts)
+  const documents = new Documents(new FileAccess(ctx), drafts, (target, message) =>
+    ctx.toast.show({
+      variant: "error",
+      title: ctx.t("revert.failed", { name: fileName(target.path) }),
+      description: message,
+    }),
+  )
   const views = new ViewCache()
   documents.subscribe((key, state) => {
     if (!state) views.delete(key)

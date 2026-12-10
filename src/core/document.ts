@@ -56,7 +56,7 @@ export type Edited = Extract<DocumentState, { status: "modified" | "diverged" }>
 type MissingDraft = Extract<DocumentState, { status: "missing" }> & { draft: string }
 
 export type DocumentEvent =
-  /** Reading started: opening, or **Revert** (which drops the draft). Waits for a write in progress: ignored. */
+  /** Reading started to open the document, or to open it again. Waits for a write in progress: ignored. */
   | { type: "load" }
   /**
    * The file was read; null when it does not exist. Applies only while loading. `draft` is a draft kept from before a
@@ -67,6 +67,12 @@ export type DocumentEvent =
   | { type: "tooLarge" }
   /** Reading failed. */
   | { type: "failed"; message: string }
+  /**
+   * The file was read for **Revert**: drops the draft and takes the file; null when it does not exist, "large" when
+   * it is now over the size limit. `text` is the editor text when the read started: text typed since is kept, and
+   * the event does not apply. A read that fails sends nothing, so the draft stays.
+   */
+  | { type: "reverted"; file: DecodedFile | null | "large"; text: string | null }
   /**
    * The editor text changed. `undone` is true when undo or redo brought it back to the saved version: as in VS
    * Code, the document is then no longer modified, while typing the same text again keeps it modified.
@@ -101,6 +107,13 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
 
     case "failed":
       return state.status === "loading" ? { status: "error", message: event.message } : state
+
+    case "reverted":
+      if (state.status === "loading" || state.status === "saving" || editorText(state) !== event.text) return state
+      if (event.file === "large") return { status: "large" }
+      if (event.file) return fromFile(event.file)
+      // As in VS Code, a file found gone keeps its last text.
+      return { status: "missing", base: lastDisk(state), draft: null }
 
     case "edit":
       return edit(state, event.text, event.undone)
@@ -138,6 +151,24 @@ export function transition(state: DocumentState, event: DocumentEvent): Document
         previous.draft === savedText(previous) ? withoutDraft(previous) : { ...previous, error: event.message }
       return state.changed === undefined ? failed : diskChanged(failed, state.changed)
     }
+  }
+}
+
+/** The file's text as last seen on disk or, when what is there now has none to edit, as editing started from it. */
+function lastDisk(state: DocumentState): DiskFile | null {
+  switch (state.status) {
+    case "clean":
+    case "modified":
+      return state.disk
+    case "diverged": {
+      if (state.disk.kind !== "text") return state.base
+      const { text, bom, eol, hash } = state.disk
+      return { text, bom, eol, hash }
+    }
+    case "missing":
+      return state.base
+    default:
+      return null
   }
 }
 
