@@ -37,6 +37,24 @@ export function workspacePath(root: string, path: string): string | undefined {
   return segments.join("/")
 }
 
+/**
+ * A comparison key for a file of the workspace, the same for every spelling of its path: `src\a.ts`, `./src/a.ts`
+ * and an absolute path under `root`. Case is ignored under a Windows root, as on its file systems; the server does
+ * not say whether a file system is case-sensitive. The workspace and the file stay separate parts, so a file seen
+ * from two nested workspaces has two keys. Undefined when the path is outside the workspace.
+ */
+export function fileKey(root: string, path: string): { workspace: string; file: string } | undefined {
+  const relative = workspacePath(root, path)
+  const base = absoluteSegments(root)
+  if (relative === undefined || !base) return undefined
+
+  // A POSIX root's prefix is the separator itself.
+  const workspace = [base.prefix === "/" ? "" : base.prefix, ...base.segments].join("/") || "/"
+  const fold = (text: string) => (base.windows ? text.toLowerCase() : text)
+
+  return { workspace: fold(workspace), file: fold(relative) }
+}
+
 /** Whether a path is absolute on Windows or POSIX. */
 function isAbsolute(path: string) {
   return /^[\\/]/.test(path) || /^[a-z]:[\\/]/i.test(path)

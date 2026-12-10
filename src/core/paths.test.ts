@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { workspacePath } from "./paths"
+import { fileKey, workspacePath } from "./paths"
 
 describe("workspacePath", () => {
   const windows = "C:\\Users\\me\\project"
@@ -64,5 +64,22 @@ describe("workspacePath", () => {
 
   test("rejects NUL characters", () => {
     expect(workspacePath(posix, "a\0.txt")).toBeUndefined()
+  })
+})
+
+describe("fileKey", () => {
+  test("ignores case and separators under a Windows root", () => {
+    expect(fileKey("C:\\Users\\me\\project", "SRC\\A.ts")).toEqual({ workspace: "c:/users/me/project", file: "src/a.ts" })
+    expect(fileKey("\\\\server\\share\\p", "a.ts")).toEqual({ workspace: "//server/share/p", file: "a.ts" })
+  })
+
+  test("keeps case under a POSIX root", () => {
+    expect(fileKey("/home/me/project/", "./Src/A.ts")).toEqual({ workspace: "/home/me/project", file: "Src/A.ts" })
+    expect(fileKey("/", "a.ts")).toEqual({ workspace: "/", file: "a.ts" })
+  })
+
+  test("has no key outside the workspace or without an absolute root", () => {
+    expect(fileKey("/home/me/project", "../a.ts")).toBeUndefined()
+    expect(fileKey("project", "a.ts")).toBeUndefined()
   })
 })
