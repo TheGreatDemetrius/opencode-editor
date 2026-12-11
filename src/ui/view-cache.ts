@@ -10,6 +10,8 @@ export type RevealRequest = {
   column?: number
   /** Moves keyboard focus into the editor; false when the agent opened the file. */
   focus?: boolean
+  /** The tab that asked for the reveal; opaque to the cache. */
+  tab?: string
 }
 
 /** What the editor keeps of a document while another one is on screen, until the app restarts. */
@@ -66,9 +68,15 @@ export class ViewCache {
     return request
   }
 
-  /** Drops a waiting request, such as one for a document that turned out to have no text. */
-  clearReveal(key: string): void {
-    this.#reveals.delete(key)
+  /**
+   * Drops a waiting request: everything when `tab` is omitted, otherwise only that tab's request.
+   */
+  clearReveal(key: string, tab?: string): void {
+    if (tab === undefined) {
+      this.#reveals.delete(key)
+      return
+    }
+    if (this.#reveals.get(key)?.tab === tab) this.#reveals.delete(key)
   }
 
   /** Called by the editor on screen; returns the cleanup. */

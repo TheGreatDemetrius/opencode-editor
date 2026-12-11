@@ -155,7 +155,12 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     // Read now, so the tab shows a missing file or a draft before it is selected.
     documents.open(file)
     if (request.line !== undefined) {
-      views.reveal(file.key, { line: request.line, column: request.column, focus: !request.background })
+      views.reveal(file.key, {
+        line: request.line,
+        column: request.column,
+        focus: !request.background,
+        tab: request.session.key,
+      })
     }
   }
 
@@ -265,6 +270,8 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
     close(input) {
       const closed = target(input.session, input.tab.id)
       if (!closed) return
+      // The reveal belongs to the tab that asked for it; a duplicate tab in another session keeps it.
+      views.clearReveal(closed.key, input.session.key)
       if (model.mobileFile(input.session) === closed.path) setMobileFile(input.session, undefined)
 
       // Another tab, in any session, may still show the document.

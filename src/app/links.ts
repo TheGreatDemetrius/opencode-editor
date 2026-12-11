@@ -1,11 +1,16 @@
 import { LinkHandler, type Link, type SetupContext } from "@opencode/plugin/gui"
 import { LinkChecks } from "../core/link-checks"
-import { isEditorFile, parseLink, resolveLinkPath } from "../core/link-path"
+import { routeLink } from "../core/link-route"
+import { resolveLinkPath } from "../core/link-path"
 import type { definition } from "../definition"
 import type { EditorPanel } from "./panel"
 
-/** Wins over the app's own file handler, which links every local path with priority 0. */
-const PRIORITY = 10
+/**
+ * Wins over the app's own file handler, which links every local path with priority 0. Stays below handlers that claim
+ * their own links: browser 5/6, browser element 10 and artifacts 6. Review has 1 too, but `routeLink` leaves its
+ * origin to the review plugin.
+ */
+const PRIORITY = 1
 
 /**
  * Opens workspace files from the agent's messages: inline code and markdown links. Clicking a path opens it in the
@@ -18,8 +23,7 @@ export function setupLinks(ctx: SetupContext<typeof definition>, panel: EditorPa
   const match = (link: Link): boolean => {
     const session = link.session ?? ctx.sessions.current()
     if (!session) return false
-    const parsed = parseLink(link.href)
-    return parsed !== undefined && isEditorFile(parsed.path)
+    return routeLink(link) !== undefined
   }
 
   const exists = (link: Link): boolean | Promise<boolean> => {
@@ -33,9 +37,9 @@ export function setupLinks(ctx: SetupContext<typeof definition>, panel: EditorPa
 
     const root = session.location?.directory ?? current.location?.directory
     if (!root) return false
-    const parsed = parseLink(link.href)
-    if (!parsed || !isEditorFile(parsed.path)) return false
-    const path = resolveLinkPath(root, link.base, parsed.path)
+    const target = routeLink(link)
+    if (!target) return false
+    const path = resolveLinkPath(root, link.base, target.path)
     if (path === undefined) return false
 
     return checks.check(
@@ -60,10 +64,10 @@ export function setupLinks(ctx: SetupContext<typeof definition>, panel: EditorPa
     const root =
       session.location?.directory ?? (session.key === current?.key ? current.location?.directory : undefined)
     if (!root) return
-    const parsed = parseLink(link.href)
-    if (!parsed || !isEditorFile(parsed.path)) return
+    const target = routeLink(link)
+    if (!target) return
 
-    const path = resolveLinkPath(root, link.base, parsed.path)
+    const path = resolveLinkPath(root, link.base, target.path)
     if (path === undefined) {
       ctx.toast.show({
         variant: "error",
@@ -76,8 +80,8 @@ export function setupLinks(ctx: SetupContext<typeof definition>, panel: EditorPa
     panel.openFile({
       session,
       path,
-      line: parsed.line,
-      column: parsed.column,
+      line: target.line,
+      column: target.column,
       background: link.background,
     })
   }
