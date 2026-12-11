@@ -27,6 +27,8 @@ export const en = {
   "toolbar.deleted": "Deleted",
   "toolbar.readonly": "Read-only",
 
+  "link.openFile": "Open file…",
+
   "editor.label": "Text of {{path}}",
 
   "state.large": "This file is over {{size}}. Large files may be slow to edit.",

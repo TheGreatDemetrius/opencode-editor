@@ -19,10 +19,27 @@ import { FileWatcher } from "./watch"
 /** Every tab of the panel shares one render, so the editor and the tree stay mounted across tabs. */
 const GROUP = "editor"
 
-/** What the commands need of the panel. */
+/** A file a link or a command asks the panel to show. */
+export type OpenFileRequest = {
+  session: SessionRef
+  /** The path relative to the workspace. */
+  path: string
+  /** 1-based. */
+  line?: number
+  /** 1-based. */
+  column?: number
+  /** Keeps the narrow layout's view: the agent opened it, not the user. */
+  background?: boolean
+  /** False keeps the tab, as Enter in the filter does; otherwise it opens in the preview tab. */
+  preview?: boolean
+}
+
+/** What the commands and links need of the panel. */
 export type EditorPanel = {
   /** Shows the tree of the current session, to pick a file; open file tabs stay. */
   open(): void
+  /** Opens a workspace file, optionally at a line, in its session. */
+  openFile(request: OpenFileRequest): void
   /** The document on screen. Reactive. */
   shown(): string | undefined
   save(key: string): void
@@ -47,7 +64,12 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
   )
   const views = new ViewCache()
   documents.subscribe((key, state) => {
-    if (!state) views.delete(key)
+    if (!state) {
+      views.delete(key)
+      return
+    }
+    // A request for a document without text must not fire when the text arrives later.
+    if (state.status === "error" || (state.status === "readonly" && state.text === null)) views.clearReveal(key)
   })
   // Keeps open documents in step with their files on disk.
   new FileWatcher(ctx, documents)
@@ -110,18 +132,39 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
 
   const save = (key: string) => void documents.save(key, askConflict)
 
+  const openFile = (request: OpenFileRequest) => {
+    const file = locate(request.session, request.path)
+    if (!file) {
+      ctx.toast.show({ variant: "error", title: ctx.t("error.outside") })
+      return
+    }
+
+    // Remember the file for the narrow layout even when its session is not mounted: switching to it must show the
+    // file, not the tree.
+    if (!request.background) {
+      setMobileFile(request.session, file.path)
+      setMobileTree(request.session, false)
+    }
+
+    // The preview tab: the next pick replaces it, the first edit keeps it.
+    const preview = request.preview !== false
+    ctx.layout.open(panelKey(fileTabId(file.path)), request.session, {
+      tab: preview ? "preview" : undefined,
+      background: request.background,
+    })
+    // Read now, so the tab shows a missing file or a draft before it is selected.
+    documents.open(file)
+    if (request.line !== undefined) {
+      views.reveal(file.key, { line: request.line, column: request.column, focus: !request.background })
+    }
+  }
+
   const model: EditorModel = {
     target,
     state: (key) => documents.state(key),
     open: (target) => documents.open(target),
     pick(session, path, permanent) {
-      const file = documents.locate(session.server.id, session.directory, path)
-      if (!file) {
-        ctx.toast.show({ variant: "error", title: ctx.t("error.outside") })
-        return
-      }
-      // The preview tab: the next pick replaces it, the first edit keeps it.
-      ctx.layout.open(panelKey(fileTabId(file.path)), session, permanent ? undefined : { tab: "preview" })
+      openFile({ session, path, preview: !permanent })
     },
     edit(session, target, text, undone) {
       const before = documents.current(target.key)
@@ -260,6 +303,7 @@ export function setupPanel(ctx: SetupContext<typeof definition>): EditorPanel {
         ctx.layout.open(panelKey(START_TAB), session, { tab: "select" })
       }
     },
+    openFile,
     shown,
     save,
   }

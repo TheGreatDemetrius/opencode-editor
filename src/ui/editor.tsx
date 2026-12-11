@@ -5,7 +5,7 @@ import { setDark, setReadOnly, editorExtensions } from "../codemirror/extensions
 import { currentVersion, isSavedVersion, setSaved, setWriting, writingVersion } from "../codemirror/version"
 import { editorText, isModified, type DocumentState } from "../core/document"
 import { detectIndent } from "../core/indent"
-import type { ViewCache, ViewEntry } from "./view-cache"
+import type { RevealRequest, ViewCache, ViewEntry } from "./view-cache"
 
 export type EditorProps = {
   /** The document on screen. */
@@ -99,6 +99,23 @@ export function Editor(props: EditorProps) {
     // The theme may have changed while the document was off screen.
     view.dispatch({ effects: [setDark(props.dark), ...(entry.scroll ? [entry.scroll] : [])] })
     sync(entry, state)
+    const pending = props.views.take(key)
+    if (pending) applyReveal(key, pending)
+  }
+
+  /** Puts the cursor at a link's line and column, once the document is on screen. False when it is not. */
+  const applyReveal = (key: string, request: RevealRequest): boolean => {
+    if (key !== shown || !view) return false
+    const doc = view.state.doc
+    const line = doc.line(Math.min(Math.max(request.line, 1), doc.lines))
+    const column = Math.min(Math.max(request.column ?? 1, 1), line.length + 1)
+    const pos = line.from + column - 1
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: "center" }),
+    })
+    if (request.focus) view.focus()
+    return true
   }
 
   /** Takes new text and the save marks from the document's state. */
@@ -140,6 +157,7 @@ export function Editor(props: EditorProps) {
 
   onMount(() => {
     onCleanup(props.views.listen(onUpdate, () => view?.focus()))
+    onCleanup(props.views.listenReveal(applyReveal))
 
     createEffect(() => {
       const key = props.docKey

@@ -1,9 +1,11 @@
 import { Command, MenuItem, type Plugin } from "@opencode/plugin/gui"
 import type { definition } from "../definition"
+import { setupLinks } from "./links"
 import { setupPanel } from "./panel"
 
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const panel = setupPanel(ctx)
+  setupLinks(ctx, panel)
 
   ctx.add(Command, (): Command => ({
     id: "open",
